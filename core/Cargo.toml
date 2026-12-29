@@ -6,6 +6,7 @@ license = "MIT"
 description = "OpenDive's request loop: reads windows, plans, acts and asks before risky steps"
 
 [dependencies]
+base64 = "0.22"
 opendive-hands = { path = "hands" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

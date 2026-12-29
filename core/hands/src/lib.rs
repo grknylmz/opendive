@@ -126,11 +126,11 @@ pub fn owns_permissions() -> bool {
     responsible_pid() == Some(std::process::id() as i32)
 }
 
-/// The name of an app and the title of its window in front.
-pub fn front_window(pid: i32) -> Option<(String, String)> {
-    let app = ax::El::app(pid);
-    let name = app.string("AXTitle")?;
-    Some((name, app.element("AXFocusedWindow").and_then(|w| w.string("AXTitle")).unwrap_or_default()))
+/// The windows on screen of ordinary apps other than `pid`: id, app and title.
+pub fn other_windows(pid: i32) -> Vec<(u32, String, String)> {
+    let running = apps::running();
+    let name = |p: i32| running.iter().find(|a| a.pid == p).map(|a| a.name.clone());
+    apps::window_list(true).into_iter().filter(|w| w.layer == 0 && w.pid != pid).filter_map(|w| Some((w.id, name(w.pid)?, w.title))).collect()
 }
 
 /// Seconds since the user last pressed a key.

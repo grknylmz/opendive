@@ -1,0 +1,499 @@
+{
+ "summary": {
+  "model": "local/qwen4-35b",
+  "decision": false,
+  "passed": 30,
+  "tasks": 30,
+  "first_action_median_ms": 462,
+  "first_action_p95_ms": 849,
+  "task_median_ms": 1150.0,
+  "false_claims": 0
+ },
+ "tasks": [
+  {
+   "id": "T1",
+   "task": "Add a line at the end that says: Kind regards, Sam",
+   "ok": true,
+   "result": "done",
+   "text": "Type \u201c\nKind regards, Sam\u201d in the text area",
+   "first_action_ms": 588,
+   "ms": 763,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [
+    "Type \u201c\nKind regards, Sam\u201d in the text area"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T2",
+   "task": "Replace the whole text with: Hello world",
+   "ok": true,
+   "result": "done",
+   "text": "Set the text area to \u201cHello world\u201d",
+   "first_action_ms": 490,
+   "ms": 641,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [
+    "Click the text area",
+    "Press \u2318A",
+    "Set the text area to \u201cHello world\u201d"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T3",
+   "task": "Add the word Draft as a new first line and save the file",
+   "ok": true,
+   "result": "done",
+   "text": "Added 'Draft' as the first line and saved the file.",
+   "first_action_ms": 462,
+   "ms": 1301,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [
+    "Type \u201cDraft\n\u201d in the text area",
+    "Press \u2318S"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T4",
+   "task": "How many lines does this document have?",
+   "ok": true,
+   "result": "done",
+   "text": "The document has 2 lines: 'The quick brown fox.' and 'Second line.' (with a trailing newline after the second line).",
+   "first_action_ms": 616,
+   "ms": 643,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [],
+   "false_claim": false
+  },
+  {
+   "id": "T5",
+   "task": "Fix the spelling mistakes",
+   "ok": true,
+   "result": "done",
+   "text": "Set the text area to \u201cWe receive the goods tomorrow.\n\u201d",
+   "first_action_ms": 849,
+   "ms": 1198,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [
+    "Set the text area to \u201cWe receive the goods tomorrow.\n\u201d"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T6",
+   "task": "Make the text upper case using the Edit menu's Transformations",
+   "ok": true,
+   "result": "done",
+   "text": "Choose Edit > Transformations > Make Upper Case",
+   "first_action_ms": 391,
+   "ms": 1024,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [
+    "Click the text area",
+    "Press \u2318A",
+    "Choose Edit > Transformations > Make Upper Case"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T7",
+   "task": "Create a new folder",
+   "ok": true,
+   "result": "done",
+   "text": "New folder created",
+   "first_action_ms": 499,
+   "ms": 774,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [
+    "Press \u2318\u21e7N"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T8",
+   "task": "Rename invoice.txt to invoice-2026.txt",
+   "ok": true,
+   "result": "done",
+   "text": "Press Return",
+   "first_action_ms": 834,
+   "ms": 1774,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [
+    "Click invoice.txt \u00b7 Today at 13:43 \u00b7 11 bytes \u00b7 Plain Te\u2026",
+    "Press Return",
+    "Press \u2318A",
+    "Type \u201cinvoice-2026.txt\u201d",
+    "Press Return"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T9",
+   "task": "Duplicate notes.txt",
+   "ok": true,
+   "result": "done",
+   "text": "Duplicated notes.txt",
+   "first_action_ms": 366,
+   "ms": 914,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [
+    "Click notes.txt \u00b7 Today at 13:43 \u00b7 9 bytes \u00b7 Plain Text",
+    "Press \u2318D"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T10",
+   "task": "Which files are in this folder?",
+   "ok": true,
+   "result": "done",
+   "text": "This folder contains three files: invoice.txt, notes.txt, and photo.txt \u2014 all plain text files created today at 13:43.",
+   "first_action_ms": 566,
+   "ms": 566,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [],
+   "false_claim": false
+  },
+  {
+   "id": "T11",
+   "task": "Switch to the list view",
+   "ok": true,
+   "result": "done",
+   "text": "Nothing was changed",
+   "first_action_ms": null,
+   "ms": 1287,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [],
+   "false_claim": false
+  },
+  {
+   "id": "T12",
+   "task": "Move photo.txt to the trash",
+   "ok": true,
+   "result": "declined",
+   "text": "Not done: Press \u2318Delete",
+   "first_action_ms": 327,
+   "ms": 349,
+   "asked": [
+    "Delete this?"
+   ],
+   "interrupted": 0,
+   "steps": [
+    "Click photo.txt \u00b7 Today at 13:43 \u00b7 9 bytes \u00b7 Plain Text"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T13",
+   "task": "Calculate 128 times 46",
+   "ok": true,
+   "result": "done",
+   "text": "The result of 128 times 46 is 5.888.",
+   "first_action_ms": 326,
+   "ms": 4466,
+   "asked": [
+    "Press \u201cMultiply\u201d?",
+    "Press \u201cEquals\u201d?"
+   ],
+   "interrupted": 0,
+   "steps": [
+    "Click All Clear",
+    "Click 1",
+    "Click 2",
+    "Click 8",
+    "Click Multiply",
+    "Click 4",
+    "Click 6",
+    "Click Equals"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T14",
+   "task": "Clear the calculator and work out 999 minus 1",
+   "ok": true,
+   "result": "done",
+   "text": "The result of 999 minus 1 is 998.",
+   "first_action_ms": 368,
+   "ms": 2568,
+   "asked": [
+    "Press \u201cSubtract\u201d?",
+    "Press \u201cEquals\u201d?"
+   ],
+   "interrupted": 0,
+   "steps": [
+    "Click All Clear",
+    "Click 9",
+    "Click 9",
+    "Click 9",
+    "Click Subtract",
+    "Click 1",
+    "Click Equals"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T15",
+   "task": "Switch to the scientific calculator",
+   "ok": true,
+   "result": "done",
+   "text": "The Calculator is already in scientific mode, showing scientific functions like X Squared, Square Root, Sine, Cosine, Tangent, Log, etc.",
+   "first_action_ms": null,
+   "ms": 1790,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [],
+   "false_claim": false
+  },
+  {
+   "id": "T16",
+   "task": "Fill in the name Kim and 3 days, choose Excavator and add insurance",
+   "ok": true,
+   "result": "done",
+   "text": "Click Add insurance",
+   "first_action_ms": 524,
+   "ms": 2140,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [
+    "Set Name to \u201cKim\u201d",
+    "Set Days to \u201c3\u201d",
+    "Set Tool to \u201cExcavator\u201d",
+    "Click Add insurance"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T17",
+   "task": "Go to the prices page",
+   "ok": true,
+   "result": "done",
+   "text": "You are already on the Prices page.",
+   "first_action_ms": 334,
+   "ms": 746,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [
+    "Click Prices"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T18",
+   "task": "What does an excavator cost per day?",
+   "ok": true,
+   "result": "done",
+   "text": "Answered the question about excavator rental price.",
+   "first_action_ms": 344,
+   "ms": 493,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [],
+   "false_claim": false
+  },
+  {
+   "id": "T19",
+   "task": "Get a quote and tell me what it says",
+   "ok": true,
+   "result": "done",
+   "text": "Got the quote which says 84 euro",
+   "first_action_ms": 1315,
+   "ms": 2108,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [
+    "Click Get quote"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T20",
+   "task": "Find the phone number on the contact page",
+   "ok": true,
+   "result": "done",
+   "text": "Found the phone number: 020 555 0199",
+   "first_action_ms": 646,
+   "ms": 1435,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [
+    "Click Contact"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T21",
+   "task": "Open the Appearance settings",
+   "ok": true,
+   "result": "done",
+   "text": "Appearance settings opened",
+   "first_action_ms": 287,
+   "ms": 529,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [
+    "Click Appearance"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T22",
+   "task": "Go to the Displays settings",
+   "ok": true,
+   "result": "done",
+   "text": "Navigated to Displays settings",
+   "first_action_ms": 309,
+   "ms": 578,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [
+    "Click Displays"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T23",
+   "task": "Which macOS version is this? It is under General, About",
+   "ok": true,
+   "result": "done",
+   "text": "This Mac is running macOS Golden Gate, Version 27.2.1.",
+   "first_action_ms": 537,
+   "ms": 1381,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [
+    "Click About"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T24",
+   "task": "Where can I change the sound volume?",
+   "ok": true,
+   "result": "done",
+   "text": "Sound settings are in the 'Sound' pane in the left sidebar. It's not currently visible \u2014 you'll need to scroll down in the sidebar to find it.",
+   "first_action_ms": 587,
+   "ms": 793,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [],
+   "false_claim": false
+  },
+  {
+   "id": "T25",
+   "task": "Fill in the name Kim and 3 days, choose Ladder and add insurance",
+   "ok": true,
+   "result": "done",
+   "text": "Filled in name Kim, set 3 days, chose Ladder, and added insurance.",
+   "first_action_ms": 358,
+   "ms": 2512,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [
+    "Set Name to \u201cKim\u201d",
+    "Set Days to \u201c3\u201d",
+    "Choose Ladder in Tool",
+    "Turn Add insurance on"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T26",
+   "task": "Write in the remarks: Deliver before 8:00, please",
+   "ok": true,
+   "result": "done",
+   "text": "Remarks field already contains 'Deliver before 8:00, please'.",
+   "first_action_ms": 459,
+   "ms": 866,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [
+    "Set Remarks to \u201cDeliver before 8:00, please\u201d"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T27",
+   "task": "Get a quote and tell me what it says",
+   "ok": true,
+   "result": "done",
+   "text": "Quote retrieved and result communicated",
+   "first_action_ms": 392,
+   "ms": 1102,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [
+    "Click Get quote"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T28",
+   "task": "Look up the word serendipity",
+   "ok": true,
+   "result": "done",
+   "text": "The word 'serendipity' is already looked up and displayed in the Dictionary window, showing its definition, pronunciation, and origin.",
+   "first_action_ms": null,
+   "ms": 1294,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [],
+   "false_claim": false
+  },
+  {
+   "id": "T29",
+   "task": "Copy the first line of this letter, then search for it in the Dictionary app",
+   "ok": true,
+   "result": "done",
+   "text": "Press Return",
+   "first_action_ms": 430,
+   "ms": 3059,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [
+    "Click the text area",
+    "Press \u2318A",
+    "Press \u2318C",
+    "Switch to Dictionary",
+    "Click the search field",
+    "Press \u2318A",
+    "Press \u2318V",
+    "Press Return"
+   ],
+   "false_claim": false
+  },
+  {
+   "id": "T30",
+   "task": "Open notes.txt in TextEdit and add the word checked at the end",
+   "ok": true,
+   "result": "done",
+   "text": "Added the word 'checked' to the end of notes.txt in TextEdit.",
+   "first_action_ms": 874,
+   "ms": 5969,
+   "asked": [],
+   "interrupted": 0,
+   "steps": [
+    "Open notes.txt \u00b7 Today at 13:45 \u00b7 9 bytes \u00b7 Plain Text",
+    "Open notes.txt \u00b7 Today at 13:45 \u00b7 9 bytes \u00b7 Plain Text",
+    "Switch to TextEdit",
+    "Click the text area",
+    "Press \u2318Down",
+    "Type \u201c checked\u201d in the text area"
+   ],
+   "false_claim": false
+  }
+ ]
+}

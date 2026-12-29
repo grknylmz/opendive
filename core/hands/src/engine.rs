@@ -398,6 +398,7 @@ impl Engine {
             "read" | "get" => self.step_read(sess, step),
             "wait" => self.step_wait(sess, step),
             "capture" | "screenshot" => self.step_capture(sess, step),
+            "glance" => self.step_glance(sess, step),
             "ocr" => self.step_ocr(sess, step),
             "menu" => self.step_menu(sess, step),
             "click" | "press" => self.step_click(sess, step),

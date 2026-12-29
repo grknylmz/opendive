@@ -463,6 +463,14 @@ impl Engine {
         Ok((img, frame, w))
     }
 
+    /// A small raw picture of the window, only good for telling whether something changed.
+    pub fn step_glance(&mut self, sess: &mut Session, step: &Value) -> StepResult {
+        let t0 = Instant::now();
+        let (img, _, _) = self.grab(sess, step, 240)?;
+        let (w, h, px) = capture::pixels(&capture::scale(&img, 240));
+        Ok(json!({ "width": w, "height": h, "pixels": base64::engine::general_purpose::STANDARD.encode(&px), "ms": t0.elapsed().as_millis() as u64 }))
+    }
+
     pub fn step_capture(&mut self, sess: &mut Session, step: &Value) -> StepResult {
         let t = self.require_target(sess)?;
         let max_px = step.get("max").and_then(Value::as_u64).unwrap_or(1280).clamp(200, 4096) as usize;

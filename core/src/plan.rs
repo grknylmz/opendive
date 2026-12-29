@@ -34,11 +34,13 @@ pub enum Action {
 pub struct Step {
     pub action: Action,
     pub target: Option<String>,
+    /// The name the planner gave the target next to its reference; the two must agree.
+    pub called: Option<String>,
 }
 
 impl Step {
     pub fn new(action: Action, target: Option<&str>) -> Step {
-        Step { action, target: target.map(String::from) }
+        Step { action, target: target.map(String::from), called: None }
     }
 
     /// Whether the step can change something in an app.
@@ -70,7 +72,8 @@ impl Step {
             }
             Action::Set(t) => json!({ "do": "set", "value": t, "strict": true }),
             Action::Type(t) if self.target.is_none() => json!({ "do": "type", "text": t, "cursor": true }),
-            Action::Type(t) => json!({ "do": "type", "text": t, "at": "end" }),
+            // At the end of a text a closing line break is a slip; in a one-line field it would submit.
+            Action::Type(t) => json!({ "do": "type", "text": if t.trim().is_empty() { t.as_str() } else { t.trim_end_matches('\n') }, "at": "end" }),
             Action::TypeFirst(t) => json!({ "do": "type", "text": t, "at": "start" }),
             Action::Select(o) => json!({ "do": "select", "option": o, "strict": true }),
             Action::Key(k) => json!({ "do": "key", "keys": k }),
@@ -190,6 +193,7 @@ fn parse_one(t: &[(bool, String)], line: &str) -> Result<Step, String> {
     let mut rest = &t[1..];
     // An optional leading reference.
     let mut target = None;
+    let mut called = None;
     if let Some((false, r)) = rest.first() {
         if is_ref(r) {
             target = Some(r.clone());
@@ -228,6 +232,10 @@ fn parse_one(t: &[(bool, String)], line: &str) -> Result<Step, String> {
             // By name, for keypads and the like; resolved to exactly one control before it runs.
             if let ([(true, n)], None) = (rest, &target) {
                 target = Some(format!("\"{n}\""));
+                rest = &[];
+            }
+            if let ([(true, n)], Some(_)) = (rest, &target) {
+                called = Some(n.clone());
                 rest = &[];
             }
             need(&target)?;
@@ -305,7 +313,7 @@ fn parse_one(t: &[(bool, String)], line: &str) -> Result<Step, String> {
         }
         _ => return Err(bad()),
     };
-    Ok(Step { action, target })
+    Ok(Step { action, target, called })
 }
 
 /// Cuts streamed text into lines and drops `<think>` blocks some local models emit.
@@ -430,9 +438,15 @@ mod tests {
     #[test]
     fn anything_else_is_rejected() {
         assert_eq!(p("click \"7\"").target.as_deref(), Some("\"7\""));
-        for s in ["Sure! Here is the plan:", "click Save", "click e5 now", "click", "click e5 \"Save\"", "select e5 Bar", "type e5", "{\"do\":\"click\"}", "set \"x\"", "menu File", "click e5\" onclick", "rm -rf /", "use Safari", "key cmd s"] {
+        for s in ["Sure! Here is the plan:", "click Save", "click e5 now", "click", "select e5 Bar", "type e5", "{\"do\":\"click\"}", "set \"x\"", "menu File", "click e5\" onclick", "rm -rf /", "use Safari", "key cmd s"] {
             assert!(parse(s).is_err(), "{s} should be rejected");
         }
+    }
+
+    #[test]
+    fn a_name_beside_a_reference_is_kept() {
+        let s = p("click e5 \"Save\"");
+        assert_eq!((s.target.as_deref(), s.called.as_deref()), (Some("e5"), Some("Save")));
     }
 
     #[test]

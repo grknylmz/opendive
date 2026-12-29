@@ -195,6 +195,8 @@ def main():
                     c.send("stop")
             try:
                 r, ev = c.run(text, on, 90)
+                if r["result"] == "done":  # the bar shows the closing remark too
+                    ev = ev + [{"event": "answer", "text": r["text"]}]
             except TimeoutError:
                 print("          TIMEOUT, last events:", [{k: v for k, v in e.items() if k != "_t"} for e in c.log[n:]][-5:])
                 c.send("stop"); r, ev = {"result": "timeout", "text": "", "ms": 90000, "first_action_ms": None}, []

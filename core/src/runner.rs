@@ -103,13 +103,19 @@ pub struct Run {
     selected_all: bool,
     /// A save nobody asked for was left out.
     not_saved: bool,
+    /// The window before the first command since the last look.
+    shot: Option<Vec<u8>>,
+    said: bool,
     /// What the user approved in this request, with what it was approved for.
     approved: Vec<(String, Vec<(String, String)>)>,
     approved_last: bool,
     /// The app in front before OpenDive needed that place.
     was_front: Option<i32>,
     changed_app: bool,
-    front_at_start: Option<i32>,
+    /// How often each state of the window came back after steps.
+    seen: std::collections::HashMap<String, u32>,
+    /// The windows of other apps before the last step, when it may open one.
+    windows_before: Option<Vec<u32>>,
     step_no: u32,
     done: Vec<String>,
     undo: Vec<Undo>,
@@ -137,7 +143,7 @@ enum Did {
 
 impl Run {
     pub fn new(ctx: Arc<Ctx>, h: Handle, rx: mpsc::Receiver<In>) -> Run {
-        Run { ctx, h, rx, held: VecDeque::new(), started: Instant::now(), view: View::default(), tainted: false, moved: false, stale: false, changed: false, doubted: false, ran: None, repeats: 0, want_pixels: false, predicted: 0, checked: 0, checked_text: String::new(), fruitless: false, no_reaction: false, only_selected: false, selected_all: false, not_saved: false, approved: vec![], approved_last: false, was_front: None, changed_app: false, front_at_start: opendive_hands::apps::frontmost_pid(), step_no: 0, done: vec![], undo: vec![], undoable: true, usage: Usage::default(), cost: None, first_action: None }
+        Run { ctx, h, rx, held: VecDeque::new(), started: Instant::now(), view: View::default(), tainted: false, moved: false, stale: false, changed: false, doubted: false, ran: None, repeats: 0, want_pixels: false, predicted: 0, checked: 0, checked_text: String::new(), fruitless: false, no_reaction: false, only_selected: false, selected_all: false, not_saved: false, shot: None, said: false, approved: vec![], approved_last: false, was_front: None, changed_app: false, windows_before: None, seen: Default::default(), step_no: 0, done: vec![], undo: vec![], undoable: true, usage: Usage::default(), cost: None, first_action: None }
     }
 
     fn state(&self, s: &str) {
@@ -382,6 +388,7 @@ impl Run {
                     }
                     let old = self.view.clone();
                     let predicted = self.predicted;
+                    let shot = self.shot.take();
                     if let Err(e) = self.take_view() {
                         // The app closed: fall back to whatever is in front.
                         if self.look_at_front().is_err() {
@@ -390,14 +397,28 @@ impl Run {
                     }
                     // Some results take a moment to show.
                     let t = Instant::now();
-                    while predicted > 0 && self.view.window == old.window && self.view.text == old.text && t.elapsed() < Duration::from_millis(700) && !self.cancelled() {
+                    let opening = self.ran.as_ref().is_some_and(|(s, ..)| matches!(s.action, Action::Click { count: 2, .. }));
+                    let patience = Duration::from_millis(if opening { 2500 } else { 700 });
+                    while predicted > 0 && self.view.window == old.window && self.view.text == old.text && t.elapsed() < patience && !self.cancelled() && self.came_forward().is_none() {
                         std::thread::sleep(Duration::from_millis(100));
                         if self.take_view().is_err() {
                             break;
                         }
                     }
+                    if predicted > 0 && self.view.window == old.window && self.view.text == old.text {
+                        if let Some((a, b)) = shot.zip(self.glance()) {
+                            self.no_reaction = !differ(&a, &b);
+                        }
+                        self.no_reaction &= self.came_forward().is_none();
+                    }
                     if let Some((_, before, same)) = self.ran.as_mut() {
                         *same = *before == self.view.text;
+                    }
+                    // The same window again and again, whatever was tried.
+                    let times = self.seen.entry(format!("{}\n{}", self.view.window, self.view.text)).or_default();
+                    *times += progress as u32;
+                    if *times >= 5 {
+                        return Outcome::Failed(format!("It keeps coming back to the same point in {}. Try it in smaller steps", self.view.app));
                     }
                     closely = false;
                     if c || self.view.useful < 4 {
@@ -422,7 +443,7 @@ impl Run {
                         m.push_str(" So those steps had no visible effect: something may have to be selected or opened first.");
                     }
                     if let Some((app, title)) = self.came_forward() {
-                        m.push_str(&format!("\nThe app in front is now {app}{}. To go on there: use \"{app}\", then look.", if title.is_empty() { String::new() } else { format!(" with the window \"{title}\"") }));
+                        m.push_str(&format!("\n{app} opened a window{}. To go on there: use \"{app}\", then look.", if title.is_empty() { String::new() } else { format!(" \"{title}\"") }));
                     }
                     m.push_str(&format!("\n\nThe request was: {}\nWrite the steps that are still missing, or done if none are.", self.h.text));
                     msgs.push(Msg::assistant(if wrote.is_empty() { "look".into() } else { wrote }));
@@ -510,6 +531,14 @@ impl Run {
                             let how = if mode == Mode::Show { "the user only wants to be shown; use point, circle, note or say" } else { "the user asked a question; you may open pages, tabs and list items to find the answer, but change nothing. Answer with say" };
                             return Turn::Again { problem: Some(how.into()), progress, closely: false };
                         }
+                        // An answer given as the closing remark is still the answer.
+                        if let (Mode::Answer, Action::Done(s), false) = (mode, &step.action, self.said) {
+                            if !s.is_empty() && !self.moved {
+                                self.said = true;
+                                self.ctx.emit(json!({ "event": "answer", "id": self.h.id, "text": s }));
+                            }
+                        }
+                        self.said |= matches!(step.action, Action::Say(_));
                         match self.exec(&step, false) {
                             Did::Ok if matches!(step.action, Action::Say(_) | Action::Note(_) | Action::Point(_) | Action::Circle(_)) => told = true,
                             Did::Ok => progress = true,
@@ -585,10 +614,15 @@ impl Run {
         }
     }
 
-    /// Another app that opened because of a step, such as the one a file belongs to.
+    fn glance(&self) -> Option<Vec<u8>> {
+        let v = self.ctx.hands.one(SESSION, json!({ "do": "glance" })).ok()?;
+        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, v["pixels"].as_str()?).ok()
+    }
+
+    /// A window another app opened because of a step, such as the one a file belongs to.
     fn came_forward(&self) -> Option<(String, String)> {
-        let front = opendive_hands::apps::frontmost_pid()?;
-        (front != self.h.pid.load(Ordering::SeqCst) && self.front_at_start.is_some_and(|f| f != front) && self.was_front != Some(front)).then(|| opendive_hands::front_window(front)).flatten()
+        let before = self.windows_before.as_ref()?;
+        opendive_hands::other_windows(self.h.pid.load(Ordering::SeqCst)).into_iter().find(|w| !before.contains(&w.0)).map(|w| (w.1, w.2))
     }
 
     /// Moving around without changing anything: pages, tabs, list items.
@@ -656,9 +690,14 @@ impl Run {
                 many => Did::Replan(format!("several controls are named \"{n}\": {}; use a reference", many.join(", "))),
             };
         }
-        // Everything is selected and new text follows: that replaces it.
+        if let (Some(n), Some(l)) = (&step.called, step.target.as_deref().and_then(|t| self.view.label(t))) {
+            if !self.moved && opendive_hands::tree::norm_text(n) != opendive_hands::tree::norm_text(&l) {
+                return Did::Replan(format!("{} is \"{l}\", not \"{n}\"", step.target.as_deref().unwrap_or("")));
+            }
+        }
+        // Searching for something new replaces the old search. Everything is selected and new text follows: that replaces it.
         if let (Action::Type(t) | Action::TypeFirst(t), Some(c)) = (&step.action, step.target.as_deref().and_then(|t| self.view.control(t))) {
-            if self.selected_all && matches!(c.role.as_str(), "text-area" | "text-field" | "search-field" | "combo-box") {
+            if c.role == "search-field" || self.selected_all && matches!(c.role.as_str(), "text-area" | "text-field" | "search-field" | "combo-box") {
                 return self.exec(&Step::new(Action::Set(t.clone()), step.target.as_deref()), named);
             }
         }
@@ -768,9 +807,16 @@ impl Run {
         }
         let real = json!({ "do": "takeover", "seconds": 5, "reason": "this only works in front", "steps": [cmd] });
         let pixels = matches!(step.action, Action::Click { .. }) && target.is_none();
-        // What is only drawn can only be compared as a picture.
-        let shot = |run: &Run| run.ctx.hands.one(SESSION, json!({ "do": "capture", "max": 500 })).ok().and_then(|v| v["image"].as_str().map(String::from));
-        let before = if pixels || matches!(step.action, Action::Drag(_)) { shot(self) } else { None };
+        // What commands and drags did cannot be read back from a control: keep a picture to compare.
+        if self.shot.is_none() && (pixels || matches!(step.action, Action::Drag(_) | Action::Menu(_) | Action::Key(_)) && !invisible(&step.action)) {
+            self.shot = self.glance();
+        }
+        let opens = match &step.action {
+            Action::Click { count: 2, .. } | Action::Menu(_) => true,
+            Action::Key(k) => matches!(k.as_str(), "enter" | "cmd+down" | "cmd+o"),
+            _ => false,
+        };
+        self.windows_before = opens.then(|| opendive_hands::other_windows(self.h.pid.load(Ordering::SeqCst)).into_iter().map(|w| w.0).collect());
         let mut r = self.ctx.hands.one(SESSION, if pixels { real.clone() } else { cmd });
         if r.as_ref().is_err_and(|e| e.contains("needs the real mouse")) && !self.cancelled() {
             r = self.ctx.hands.one(SESSION, real);
@@ -811,7 +857,7 @@ impl Run {
                 self.stale = true;
                 self.changed |= step.changes();
                 self.selected_all = matches!(&step.action, Action::Key(k) if k == "cmd+a");
-                self.no_reaction = (v.get("effect").is_some() || v["results"].as_array().and_then(|a| a.last()).is_some_and(|l| l.get("effect").is_some())) && (before.is_none() || shot(self) == before);
+                self.no_reaction = v.get("effect").is_some() || v["results"].as_array().and_then(|a| a.last()).is_some_and(|l| l.get("effect").is_some());
                 let asked = ["select", "click", "choose", "pick", "highlight"].iter().any(|w| self.h.text.to_lowercase().contains(w));
                 self.only_selected = !asked && matches!(step.action, Action::Click { count: 1, right: false }) && target.as_ref().is_some_and(|c| matches!(c.role.as_str(), "row" | "cell")) && !self.view.web && v["changes"]["added"].as_array().is_some_and(|a| a.len() <= 4);
                 if matches!(step.action, Action::Click { .. } | Action::Key(_) | Action::Menu(_) | Action::Drag(_)) && !invisible(&step.action) && !focuses(step, target.as_ref()) || target.as_ref().is_some_and(|c| c.role == "search-field") || step.target.is_none() && matches!(step.action, Action::Type(_)) {
@@ -1070,6 +1116,11 @@ fn parts(request: &str) -> usize {
     [" and ", " then ", ", "].iter().map(|w| r.matches(w).count()).sum::<usize>() - r.matches(", and ").count() - r.matches(" and then ").count() + 1
 }
 
+/// Whether two small pictures of a window differ by more than a blinking cursor.
+fn differ(a: &[u8], b: &[u8]) -> bool {
+    a.len() != b.len() || a.chunks(4).zip(b.chunks(4)).filter(|(x, y)| x.iter().zip(*y).any(|(p, q)| p.abs_diff(*q) > 40)).count() > 8
+}
+
 /// Commands that work without anything to see.
 fn invisible(a: &Action) -> bool {
     match a {
@@ -1181,6 +1232,16 @@ mod tests {
         for s in ["key cmd+c", "key cmd+a", "menu File > New Window", "menu App > Settings…", "click e1"] {
             assert!(!f(s), "{s}");
         }
+    }
+
+    #[test]
+    fn a_blinking_cursor_is_no_change() {
+        let a = vec![255u8; 240 * 150 * 4];
+        let mut b = a.clone();
+        b[..5 * 4].fill(0);
+        assert!(!differ(&a, &b));
+        b[..100 * 4].fill(0);
+        assert!(differ(&a, &b));
     }
 
     #[test]

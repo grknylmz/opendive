@@ -762,6 +762,9 @@ impl Engine {
         let n = self.settle_action(pid);
         let all_menu = !via_menu.is_empty() && via_menu.len() == specs.len() * repeat as usize;
         v["tier"] = json!(if self.lease.is_some() { "takeover" } else if all_menu { "ax" } else { "input" });
+        if all_menu && n == 0 && self.notes_count(pid) == before {
+            v["effect"] = json!("unknown");
+        }
         if !all_menu && self.lease.is_none() && n == 0 && self.notes_count(pid) == before {
             v["effect"] = json!(false);
             v["hint"] = json!("the app did not react to background keys; shortcuts for the focused document need a takeover step");
@@ -871,12 +874,13 @@ impl Engine {
             if n == 0 && self.notes_count(t.pid) == before {
                 if tier != "ax" {
                     v["effect"] = json!(false);
-                } else if apps::frontmost_pid() != Some(t.pid) {
+                } else {
                     // Pressed, but nothing visible changed: commands for the focused document
-                    // (save, undo, print, ...) do nothing while the app is in the background.
+                    // (save, undo, print, ...) do nothing while the app is in the background, or
+                    // without a selection.
                     v["effect"] = json!("unknown");
                 }
-                if v.get("effect").is_some() {
+                if apps::frontmost_pid() != Some(t.pid) {
                     v["hint"] = json!("background apps ignore commands that act on the focused document (save, undo, print…); if it did not happen, run it inside a takeover step");
                 }
             }

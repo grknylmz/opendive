@@ -82,6 +82,11 @@ def a_menu_command(c, fx):
     eq(r["result"], "done"); eq(fx.state.get("color"), "Green")
 
 @case()
+def a_command_without_visible_effect_is_not_called_done(c, fx):
+    r, _ = c.run("Choose Command K in the Fixture menu")
+    eq(fx.state.get("cmdk"), 1, "ran exactly once"); eq(r["result"], "unsure")
+
+@case()
 def text_with_quotes_and_lines(c, fx):
     r, _ = c.run('Write two lines in the notes: first line: She said "hi", second line: 100% – ünïcode ✓')
     eq(r["result"], "done"); eq(fx.state["notes"], 'She said "hi"\n100% – ünïcode ✓')

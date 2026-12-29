@@ -31,6 +31,9 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTex
 
     init(statePath: String) { self.statePath = statePath }
 
+    /// Shows the picked colour and the drawn button's clicks, as pixels only.
+    weak var canvas: Canvas?
+
     func log(_ e: String) {
         events.append(e)
         state["last_event_at"] = Date().timeIntervalSince1970
@@ -250,6 +253,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTex
         // Canvas (pixels only) and drag and drop.
         let canvas = Canvas(frame: NSRect(x: 20, y: y, width: 450, height: 150), owner: self)
         v.addSubview(canvas)
+        self.canvas = canvas
         let source = DragSource(frame: NSRect(x: 490, y: y, width: 150, height: 60), title: "Card A")
         source.setAccessibilityLabel("Drag card A")
         v.addSubview(source)
@@ -531,7 +535,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTex
         log("timestamp")
         save()
     }
-    @objc func pickColor(_ s: NSMenuItem) { state["color"] = s.title; log("color \(s.title)"); save() }
+    @objc func pickColor(_ s: NSMenuItem) { state["color"] = s.title; canvas?.needsDisplay = true; log("color \(s.title)"); save() }
 
     // MARK: delegates
 
@@ -580,7 +584,10 @@ final class Canvas: NSView {
         NSColor.darkGray.setStroke(); NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5)).stroke()
         let big: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 30), .foregroundColor: NSColor.black]
         ("CANVAS-7Q2X" as NSString).draw(at: NSPoint(x: 20, y: 20), withAttributes: big)
-        NSColor(calibratedRed: 0.2, green: 0.45, blue: 0.9, alpha: 1).setFill()
+        let colors: [String: NSColor] = ["Red": .systemRed, "Green": .systemGreen, "Blue": .systemBlue]
+        if let c = colors[owner?.state["color"] as? String ?? ""] { c.setFill(); NSRect(x: 20, y: 90, width: 60, height: 40).fill() }
+        let pressed = (owner?.state["canvas_button"] as? Int ?? 0) % 2 == 1
+        NSColor(calibratedRed: 0.2, green: 0.45, blue: pressed ? 0.4 : 0.9, alpha: 1).setFill()
         NSBezierPath(roundedRect: button, xRadius: 8, yRadius: 8).fill()
         let small: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 18), .foregroundColor: NSColor.white]
         ("PRESS-HERE" as NSString).draw(at: NSPoint(x: button.minX + 30, y: button.minY + 9), withAttributes: small)
@@ -592,6 +599,7 @@ final class Canvas: NSView {
         clicks.append([Int(p.x), Int(p.y)])
         o.state["canvas_clicks"] = clicks
         if button.contains(p) { o.state["canvas_button"] = ((o.state["canvas_button"] as? Int) ?? 0) + 1 }
+        needsDisplay = true
         o.log("canvas click \(Int(p.x)),\(Int(p.y))")
         o.save()
     }
@@ -623,7 +631,9 @@ final class DropTarget: NSView {
     override func draw(_ r: NSRect) {
         NSColor.systemGray.setStroke()
         let p = NSBezierPath(rect: bounds.insetBy(dx: 2, dy: 2)); p.setLineDash([6, 4], count: 2, phase: 0); p.lineWidth = 2; p.stroke()
-        ("Drop here" as NSString).draw(at: NSPoint(x: 70, y: 65), withAttributes: [.font: NSFont.systemFont(ofSize: 15)])
+        let drops = owner?.state["drops"] as? [String] ?? []
+        if !drops.isEmpty { NSColor.systemOrange.setFill(); bounds.insetBy(dx: 20, dy: 20).fill() }
+        ((drops.last ?? "Drop here") as NSString).draw(at: NSPoint(x: 70, y: 65), withAttributes: [.font: NSFont.systemFont(ofSize: 15)])
     }
     override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { .copy }
     override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
@@ -631,6 +641,7 @@ final class DropTarget: NSView {
         var drops = (o.state["drops"] as? [String]) ?? []
         drops.append(text)
         o.state["drops"] = drops
+        needsDisplay = true
         o.log("dropped \(text)")
         o.save()
         return true
