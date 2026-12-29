@@ -151,11 +151,26 @@ pub fn parse(line: &str) -> Result<Vec<Step>, String> {
     if line.is_empty() || line.starts_with("```") || matches!(line.to_lowercase().as_str(), "steps:" | "step:" | "plan:") {
         return Ok(vec![]);
     }
-    let all = tokens(line)?;
+    // Tags some models wrap their answers in.
+    if line.starts_with('<') && line.ends_with('>') && !line.contains(' ') {
+        return Ok(vec![]);
+    }
+    let line = ["step ", "Step ", "- ", "steps: ", "Steps: "].iter().find_map(|p| line.strip_prefix(p)).unwrap_or(line).trim();
+    let mut all = tokens(line)?;
+    // Slips with only one possible meaning: "Done." and a field with its text but no verb.
+    match all.as_mut_slice() {
+        [(false, w)] if w.eq_ignore_ascii_case("done.") => *w = "done".into(),
+        [(false, r), (true, _)] if is_ref(r) => all.insert(0, (false, "set".into())),
+        _ => {}
+    }
     let mut parts: Vec<Vec<(bool, String)>> = vec![vec![]];
-    for t in all {
+    for mut t in all {
         let part = parts.last().unwrap();
         let loose = part.first().is_some_and(|f| LOOSE.contains(&f.1.to_lowercase().as_str()));
+        // "click e4, key cmd+a": the comma belongs to neither.
+        if !t.0 && !loose && t.1.len() > 1 && t.1.ends_with(',') && !t.1.ends_with("+,") {
+            t.1.pop();
+        }
         if !t.0 && !loose && matches!(t.1.as_str(), "|" | ";") {
             parts.push(vec![]);
             continue;
@@ -170,7 +185,7 @@ pub fn parse(line: &str) -> Result<Vec<Step>, String> {
 }
 
 fn parse_one(t: &[(bool, String)], line: &str) -> Result<Step, String> {
-    let bad = || format!("not a step: {}", line.chars().take(80).collect::<String>());
+    let bad = || format!("not a step: {}. Write only steps from the list, such as set e5 \"text\", say \"text\" or done", line.chars().take(80).collect::<String>());
     let (false, verb) = (t[0].0, t[0].1.to_lowercase()) else { return Err(bad()) };
     let mut rest = &t[1..];
     // An optional leading reference.
@@ -365,7 +380,8 @@ fail "reason"          impossible; say why
 Rules:
 - Use only references (e5, o3) that appear in the newest window. Never invent one.
 - Write a step for every part of the request, then done on its own line. Always end with done, look, ask or fail. If a step opens a window, dialog, menu or other app you have not seen yet, write look right after it and nothing more. Without such a step, do not write look: it shows the same window again.
-- Do exactly what was asked. Do not add extra changes, and do not save, send or close unless asked.
+- Do exactly what was asked. Do not add extra changes, do not fill in fields the user did not mention, never make up data, and do not save, send or close unless asked.
+- A new first line is type e5 first "text\n"; a new last line is type e5 "\ntext". Never move the cursor with arrow keys, home or end to add text.
 - Commands that work on text need it selected first: click the text, then key cmd+a.
 - Do not open an app that is already shown. If what you need is in one of the other windows listed, switch to it with window, then look.
 - Prefer set for fields, select for popups, and menu for menu commands. Do not click a popup or a field first.
@@ -403,6 +419,11 @@ mod tests {
         assert_eq!(p("look closely").action, Action::Look { closely: true });
         assert_eq!(p("done All set").action, Action::Done("All set".into()));
         assert_eq!(p("scroll e9").action, Action::Scroll("into-view".into()));
+        assert_eq!(p("step click e1"), p("click e1"));
+        assert_eq!(p("Steps: key cmd+s"), p("key cmd+s"));
+        assert_eq!(p("step e1 \"Kim\""), p("set e1 \"Kim\""));
+        assert_eq!(p("Done.").action, Action::Done(String::new()));
+        assert!(parse("<tool_call>").unwrap().is_empty());
         assert!(parse("```").unwrap().is_empty());
     }
 
@@ -420,6 +441,7 @@ mod tests {
         assert_eq!(v.len(), 4);
         assert_eq!(v[2], Step::new(Action::Select("Excavator".into()), Some("e107")));
         assert_eq!(parse("click e1 | click e2").unwrap().len(), 2);
+        assert_eq!(parse("click e43, key cmd+end, type \" x\"").unwrap().len(), 3);
         // Quoted words and closing remarks stay whole.
         assert_eq!(parse("type e1 \"click e2\"").unwrap().len(), 1);
         assert_eq!(parse("done click e2 worked").unwrap().len(), 1);

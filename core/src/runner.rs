@@ -95,12 +95,19 @@ pub struct Run {
     checked: u32,
     checked_text: String,
     fruitless: bool,
+    /// The app itself did not react to the last step.
+    no_reaction: bool,
+    /// The last step only selected an item in a list.
+    only_selected: bool,
+    /// The last step selected all text.
+    selected_all: bool,
     /// What the user approved in this request, with what it was approved for.
     approved: Vec<(String, Vec<(String, String)>)>,
     approved_last: bool,
     /// The app in front before OpenDive needed that place.
     was_front: Option<i32>,
     changed_app: bool,
+    front_at_start: Option<i32>,
     step_no: u32,
     done: Vec<String>,
     undo: Vec<Undo>,
@@ -128,7 +135,7 @@ enum Did {
 
 impl Run {
     pub fn new(ctx: Arc<Ctx>, h: Handle, rx: mpsc::Receiver<In>) -> Run {
-        Run { ctx, h, rx, held: VecDeque::new(), started: Instant::now(), view: View::default(), tainted: false, moved: false, stale: false, changed: false, doubted: false, ran: None, repeats: 0, want_pixels: false, predicted: 0, checked: 0, checked_text: String::new(), fruitless: false, approved: vec![], approved_last: false, was_front: None, changed_app: false, step_no: 0, done: vec![], undo: vec![], undoable: true, usage: Usage::default(), cost: None, first_action: None }
+        Run { ctx, h, rx, held: VecDeque::new(), started: Instant::now(), view: View::default(), tainted: false, moved: false, stale: false, changed: false, doubted: false, ran: None, repeats: 0, want_pixels: false, predicted: 0, checked: 0, checked_text: String::new(), fruitless: false, no_reaction: false, only_selected: false, selected_all: false, approved: vec![], approved_last: false, was_front: None, changed_app: false, front_at_start: opendive_hands::apps::frontmost_pid(), step_no: 0, done: vec![], undo: vec![], undoable: true, usage: Usage::default(), cost: None, first_action: None }
     }
 
     fn state(&self, s: &str) {
@@ -372,10 +379,19 @@ impl Run {
                         return Outcome::Failed(problem.map(|p| format!("It did not work: {p}")).unwrap_or_else(|| "There was no progress after three tries".into()));
                     }
                     let old = self.view.clone();
+                    let predicted = self.predicted;
                     if let Err(e) = self.take_view() {
                         // The app closed: fall back to whatever is in front.
                         if self.look_at_front().is_err() {
                             return Outcome::Failed(e);
+                        }
+                    }
+                    // Some results take a moment to show.
+                    let t = Instant::now();
+                    while predicted > 0 && self.view.window == old.window && self.view.text == old.text && t.elapsed() < Duration::from_millis(700) && !self.cancelled() {
+                        std::thread::sleep(Duration::from_millis(100));
+                        if self.take_view().is_err() {
+                            break;
                         }
                     }
                     if let Some((_, before, same)) = self.ran.as_mut() {
@@ -396,9 +412,15 @@ impl Run {
                     }
                     m.push_str(&self.view.prompt_since(&old));
                     // Asked to check, and nothing is different: say so plainly.
-                    self.fruitless = self.checked == self.step_no && self.step_no > 0 && self.view.window == old.window && self.view.text == self.checked_text;
+                    self.fruitless = predicted > 0 && self.view.window == old.window && self.no_reaction && self.view.text == if self.checked == self.step_no { &self.checked_text } else { &old.text }.as_str();
+                    if self.fruitless {
+                        self.checked = self.step_no;
+                    }
                     if self.fruitless {
                         m.push_str(" So those steps had no visible effect: something may have to be selected or opened first.");
+                    }
+                    if let Some((app, title)) = self.came_forward() {
+                        m.push_str(&format!("\nThe app in front is now {app}{}. To go on there: use \"{app}\", then look.", if title.is_empty() { String::new() } else { format!(" with the window \"{title}\"") }));
                     }
                     m.push_str(&format!("\n\nThe request was: {}\nWrite the steps that are still missing, or done if none are.", self.h.text));
                     msgs.push(Msg::assistant(if wrote.is_empty() { "look".into() } else { wrote }));
@@ -504,7 +526,7 @@ impl Run {
                             Did::End(Outcome::Done(_)) if self.unseen() => {
                                 self.checked = self.step_no;
                                 self.checked_text = self.view.text.clone();
-                                return Turn::Again { problem: Some("check the result before writing done. If the window shows what was asked for, write done; otherwise write the missing steps".into()), progress: true, closely: false };
+                                return Turn::Again { problem: Some("check the result before writing done. If every part of the request is done and the window shows it, write done; otherwise write the missing steps".into()), progress: true, closely: false };
                             }
                             // It insists although nothing changed: report that instead of a success.
                             Did::End(Outcome::Done(_)) if self.fruitless && self.checked == self.step_no => return Turn::Finished(Outcome::Unsure(format!("{}. The app shows no visible change", self.done.join(", ")))),
@@ -561,6 +583,12 @@ impl Run {
         }
     }
 
+    /// Another app that opened because of a step, such as the one a file belongs to.
+    fn came_forward(&self) -> Option<(String, String)> {
+        let front = opendive_hands::apps::frontmost_pid()?;
+        (front != self.h.pid.load(Ordering::SeqCst) && self.front_at_start.is_some_and(|f| f != front) && self.was_front != Some(front)).then(|| opendive_hands::front_window(front)).flatten()
+    }
+
     /// Moving around without changing anything: pages, tabs, list items.
     fn navigates(&self, step: &Step) -> bool {
         let c = step.target.as_deref().and_then(|t| self.view.control(t));
@@ -571,7 +599,17 @@ impl Run {
     /// the window needs no second look.
     fn unseen(&mut self) -> bool {
         // Something the user approved is final: looking for its effect only invites doing it twice.
-        if !self.stale || self.checked == self.step_no || self.predicted == 0 || self.approved_last {
+        if self.checked == self.step_no || self.approved_last {
+            return false;
+        }
+        // Fewer steps than things asked for, or something only selected: a part may be forgotten.
+        if (self.step_no as usize) < parts(&self.h.text) || self.only_selected {
+            return true;
+        }
+        if !self.stale {
+            return false;
+        }
+        if self.predicted == 0 {
             return false;
         }
         let before = self.view.text.clone();
@@ -615,6 +653,12 @@ impl Run {
                 [] => Did::Replan(format!("no control is named exactly \"{n}\"; use a reference")),
                 many => Did::Replan(format!("several controls are named \"{n}\": {}; use a reference", many.join(", "))),
             };
+        }
+        // Everything is selected and new text follows: that replaces it.
+        if let (Action::Type(t), Some(c)) = (&step.action, step.target.as_deref().and_then(|t| self.view.control(t))) {
+            if self.selected_all && matches!(c.role.as_str(), "text-area" | "text-field" | "search-field" | "combo-box") {
+                return self.exec(&Step::new(Action::Set(t.clone()), step.target.as_deref()), named);
+            }
         }
         match &step.action {
             Action::Look { .. } => return Did::Look,
@@ -668,6 +712,15 @@ impl Run {
                 return Did::Replan("only the beginning of this text is shown, so replacing it would lose the rest. Add text with type, or say that it is too long".into());
             }
         }
+        if let Action::Open { what, .. } = &step.action {
+            if !what.contains('/') && !what.starts_with('~') {
+                return Did::Replan(format!("\"{what}\" is not a full path. Open a file that is shown with double on its row, an app with use"));
+            }
+        }
+        // Saving overwrites the file, which no undo here brings back: only when it was asked for.
+        if saves(&step.action) && !wants_saving(&self.h.text) {
+            return Did::Ok;
+        }
         if self.step_no >= MAX_STEPS {
             return Did::End(Outcome::Failed("This needs more steps than OpenDive takes on at once".into()));
         }
@@ -711,18 +764,26 @@ impl Run {
         }
         let real = json!({ "do": "takeover", "seconds": 5, "reason": "this only works in front", "steps": [cmd] });
         let pixels = matches!(step.action, Action::Click { .. }) && target.is_none();
+        // What is only drawn can only be compared as a picture.
+        let shot = |run: &Run| run.ctx.hands.one(SESSION, json!({ "do": "capture", "max": 500 })).ok().and_then(|v| v["image"].as_str().map(String::from));
+        let before = if pixels || matches!(step.action, Action::Drag(_)) { shot(self) } else { None };
         let mut r = self.ctx.hands.one(SESSION, if pixels { real.clone() } else { cmd });
         if r.as_ref().is_err_and(|e| e.contains("needs the real mouse")) && !self.cancelled() {
             r = self.ctx.hands.one(SESSION, real);
         }
         // Safari's pages ignore text set from behind: then type it like a person would.
         if let (Ok(v), Action::Set(t) | Action::Type(t) | Action::TypeFirst(t), Some(c)) = (&r, &step.action, &target) {
-            if v["rejected"] == json!(true) || matches!(step.action, Action::Type(_)) && self.view.web && v["value"].as_str().is_some_and(|now| !now.contains(clip(t.lines().next().unwrap_or(""), 60).trim_end_matches('…'))) {
-                let mut s = vec![json!({ "do": "click", "ref": c.r#ref, "via": "input" })];
+            // Some search fields only search for what is really typed: nothing but the field changed.
+            let quiet = c.role == "search-field" && !crate::notes::is_browser(&self.view.bundle) && matches!(step.action, Action::Set(_)) && ["added", "removed"].iter().all(|k| v["changes"][*k].as_array().is_none_or(|a| a.iter().all(|l| l.as_str().is_some_and(|l| ["search-field", "window", "button", "menu-button"].iter().any(|r| l.starts_with(r))))));
+            if quiet || v["rejected"] == json!(true) || matches!(step.action, Action::Type(_)) && self.view.web && v["value"].as_str().is_some_and(|now| !now.contains(clip(t.lines().next().unwrap_or(""), 60).trim_end_matches('…'))) {
+                let mut s = vec![json!({ "do": "focus", "ref": c.r#ref })];
                 if matches!(step.action, Action::Set(_)) {
                     s.push(json!({ "do": "key", "keys": "cmd+a" }));
                 }
                 s.push(json!({ "do": "type", "ref": c.r#ref, "text": t, "keys": true }));
+                if quiet {
+                    s.push(json!({ "do": "key", "keys": "enter" }));
+                }
                 r = self.ctx.hands.one(SESSION, json!({ "do": "takeover", "seconds": 10, "reason": "this field only takes real typing", "steps": s }));
                 if r.is_ok() {
                     let now = self.ctx.hands.one(SESSION, json!({ "do": "read", "ref": c.r#ref })).ok().and_then(|v| v["value"].as_str().map(String::from)).unwrap_or_default();
@@ -745,7 +806,11 @@ impl Run {
                 self.remember(step, target.as_ref());
                 self.stale = true;
                 self.changed |= step.changes();
-                if matches!(step.action, Action::Click { .. } | Action::Key(_) | Action::Menu(_) | Action::Drag(_)) || target.as_ref().is_some_and(|c| c.role == "search-field") || step.target.is_none() && matches!(step.action, Action::Type(_)) {
+                self.selected_all = matches!(&step.action, Action::Key(k) if k == "cmd+a");
+                self.no_reaction = (v.get("effect").is_some() || v["results"].as_array().and_then(|a| a.last()).is_some_and(|l| l.get("effect").is_some())) && (before.is_none() || shot(self) == before);
+                let asked = ["select", "click", "choose", "pick", "highlight"].iter().any(|w| self.h.text.to_lowercase().contains(w));
+                self.only_selected = !asked && matches!(step.action, Action::Click { count: 1, right: false }) && target.as_ref().is_some_and(|c| matches!(c.role.as_str(), "row" | "cell")) && !self.view.web && v["changes"]["added"].as_array().is_some_and(|a| a.len() <= 4);
+                if matches!(step.action, Action::Click { .. } | Action::Key(_) | Action::Menu(_) | Action::Drag(_)) && !invisible(&step.action) && !focuses(step, target.as_ref()) || target.as_ref().is_some_and(|c| c.role == "search-field") || step.target.is_none() && matches!(step.action, Action::Type(_)) {
                     self.predicted += 1;
                 }
                 if step.changes() {
@@ -974,6 +1039,42 @@ fn needs_front(a: &Action) -> bool {
     }
 }
 
+fn saves(a: &Action) -> bool {
+    match a {
+        Action::Key(k) => k == "cmd+s",
+        Action::Menu(p) => p.last().is_some_and(|l| l == "Save"),
+        _ => false,
+    }
+}
+
+fn wants_saving(request: &str) -> bool {
+    let r = request.to_lowercase();
+    ["save", "saving", "store", "⌘s", "cmd+s", "cmd s", "command s", "speicher", "sicher", "opslaan", "sla ", "bewaar", "enregistr", "sauvegard", "guarda", "salva", "kaydet"].iter().any(|w| r.contains(w))
+}
+
+/// A click that only puts the cursor in a text.
+fn focuses(step: &Step, c: Option<&crate::view::Control>) -> bool {
+    matches!(step.action, Action::Click { count: 1, right: false }) && c.is_some_and(|c| matches!(c.role.as_str(), "text-area" | "text-field" | "search-field"))
+}
+
+/// How many things a request asks for, roughly: "add a line and save" are two.
+fn parts(request: &str) -> usize {
+    // Words in quotes or after a colon are text to write, not things to do.
+    let mut quoted = false;
+    let r: String = request.split(": ").next().unwrap_or("").chars().filter(|c| { if matches!(c, '"' | '“' | '”') { quoted = !quoted } !quoted }).collect();
+    let r = format!(" {} ", r.to_lowercase());
+    [" and ", " then ", ", "].iter().map(|w| r.matches(w).count()).sum::<usize>() - r.matches(", and ").count() - r.matches(" and then ").count() + 1
+}
+
+/// Commands that work without anything to see.
+fn invisible(a: &Action) -> bool {
+    match a {
+        Action::Key(k) => matches!(k.as_str(), "cmd+c" | "cmd+s"),
+        Action::Menu(p) => p.last().is_some_and(|l| matches!(l.as_str(), "Copy" | "Save")),
+        _ => false,
+    }
+}
+
 /// Whether the request itself names this control.
 fn names(request: &str, label: &str) -> bool {
     let (r, l) = (opendive_hands::tree::norm_text(request), opendive_hands::tree::norm_text(label));
@@ -1075,6 +1176,19 @@ mod tests {
         }
         for s in ["key cmd+c", "key cmd+a", "menu File > New Window", "menu App > Settings…", "click e1"] {
             assert!(!f(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn saving_needs_to_be_asked_for() {
+        assert!(wants_saving("Add Draft and save the file") && !wants_saving("Fix the spelling mistakes"));
+        assert!(saves(&Action::Key("cmd+s".into())) && !saves(&Action::Key("cmd+c".into())));
+    }
+
+    #[test]
+    fn requests_are_counted_in_parts() {
+        for (s, n) in [("Create a new folder", 1), ("Add Draft as a new first line and save the file", 2), ("Fill in the name Kim and 3 days, choose Ladder and add insurance", 4), ("Copy it, and then paste it", 2), ("Add a line that says: Kind regards, Sam and Kim", 1), ("Write \"a, b and c\" in the notes", 1)] {
+            assert_eq!(parts(s), n, "{s}");
         }
     }
 

@@ -282,7 +282,7 @@ impl Engine {
                         e.perform("AXOpen").map_err(|e| err("open", e))?;
                         tier = "ax";
                     }
-                } else if let Some(row) = (role == "AXRow" || role == "AXCell" || role == "AXStaticText" || role == "AXImage" || role == "AXTextField" && !el.settable("AXValue"))
+                } else if let Some(row) = (role == "AXRow" || role == "AXCell" || role == "AXStaticText" || role == "AXImage" || role == "AXTextField" && (!el.settable("AXValue") || el.bool("AXFocused") != Some(true)))
                     .then(|| ancestor_role(&el, &["AXRow"], 3))
                     .flatten()
                     .filter(|row| !row.actions().iter().any(|a| a == "AXPress"))
@@ -296,6 +296,9 @@ impl Engine {
                             tier = "ax";
                         }
                     }
+                } else if matches!(role.as_str(), "AXTextArea" | "AXTextField") && el.settable("AXFocused") && el.settable("AXValue") && (el.bool("AXFocused") == Some(true) || el.set_bool("AXFocused", true).is_ok() && self.took_focus(&el)) {
+                    // Text is focused without the pointer; the cursor stays where it was.
+                    tier = "ax";
                 } else if let Some(e) = ancestor_with(&el, "AXPress", if role == "AXStaticText" || role == "AXImage" { 3 } else { 0 }) {
                     match e.perform("AXPress") {
                         Ok(()) => tier = "ax",
@@ -320,6 +323,12 @@ impl Engine {
             self.input_click(sess, &r, if right { Button::Right } else { Button::Left }, count)?;
             if self.lease.is_some() {
                 tier = "takeover";
+            }
+            // Keys that follow must land in this field, not in the one before it.
+            if let Some(el) = r.el.clone().filter(|_| !right && node.as_ref().is_some_and(|n| n.is_text_input())) {
+                if !self.took_focus(&el) {
+                    let _ = el.set_bool("AXFocused", true);
+                }
             }
         }
         let n = self.settle_action(pid);
@@ -384,16 +393,17 @@ impl Engine {
             }
             "AXSlider" | "AXIncrementor" | "AXLevelIndicator" => {
                 let want = value.as_f64().or_else(|| value.as_str().and_then(|t| t.trim().parse().ok())).ok_or("a slider takes a number")?;
-                // Number fields in web pages are steppers whose value is text.
-                if el.get("AXValue").ok().and_then(|x| match x { AxVal::Num(_) => Some(()), _ => None }).is_none() && el.set_str("AXValue", value.as_str().unwrap_or(&want.to_string())).is_ok() {
+                // Number fields in web pages are steppers that take text; a number would empty them.
+                if node.role == "AXIncrementor" && ancestor_role(&el, &["AXWebArea"], 40).is_some() {
+                    let shown = |el: &El| el.get("AXValue").ok().and_then(|x| x.display()).and_then(|v| v.trim().parse::<f64>().ok());
+                    let _ = el.set_str("AXValue", value.as_str().unwrap_or(&want.to_string()));
                     let t0 = Instant::now();
-                    while t0.elapsed() < Duration::from_millis(500) {
+                    while shown(&el) != Some(want) && t0.elapsed() < Duration::from_millis(500) {
                         self.settle(pid, 30, 100);
-                        if el.string("AXValue").and_then(|v| v.trim().parse::<f64>().ok()) == Some(want) {
-                            v["value"] = json!(want);
-                            return Ok(v);
-                        }
                     }
+                    v["value"] = json!(shown(&el));
+                    v["rejected"] = json!(shown(&el) != Some(want));
+                    return Ok(v);
                 }
                 if el.set_num("AXValue", want).is_err() || (el.get("AXValue").ok().and_then(|x| x.as_num()).unwrap_or(f64::NAN) - want).abs() > 0.51 {
                     // Step towards it.
@@ -411,7 +421,14 @@ impl Engine {
                     }
                 }
                 self.settle(pid, 40, 300);
-                v["value"] = json!(el.get("AXValue").ok().and_then(|x| x.as_num()));
+                let now = el.get("AXValue").ok().and_then(|x| x.as_num());
+                let whole = |a: &'static str| el.get(a).ok().and_then(|x| x.as_num());
+                let span = whole("AXMaxValue").zip(whole("AXMinValue")).map(|(a, b)| (a - b).abs()).unwrap_or(0.0);
+                // Sliders with stops land on the nearest one.
+                if now.is_none_or(|n| (n - want).abs() > (span * 0.1).max(0.51)) {
+                    return Err(format!("{} did not take {want}; it shows {}", r.desc, now.map(|n| n.to_string()).unwrap_or("nothing".into())));
+                }
+                v["value"] = json!(now);
             }
             "AXPopUpButton" | "AXMenuButton" => {
                 let option = value.as_str().map(String::from).unwrap_or_else(|| value.to_string());
@@ -429,7 +446,19 @@ impl Engine {
                     Value::String(t) => t.clone(),
                     other => other.to_string(),
                 };
+                // Safari's pages only take text in the field that has the focus.
+                let web = ancestor_role(&el, &["AXWebArea"], 40).is_some();
+                if web && el.bool("AXFocused") != Some(true) && el.set_bool("AXFocused", true).is_ok() {
+                    self.took_focus(&el);
+                }
                 el.set_str("AXValue", &text).map_err(|e| err(&format!("set {}", r.desc), e))?;
+                if web && !node.is_secure() {
+                    self.settle(pid, 40, 300);
+                    let now = el.string("AXValue").unwrap_or_default();
+                    if tree::norm_text(&now) != tree::norm_text(&text) && el.set_range("AXSelectedTextRange", CFRange { location: 0, length: utf16_len(&now) }).is_ok() {
+                        let _ = el.set_str("AXSelectedText", &text);
+                    }
+                }
                 // Text fields commit on focus loss in some apps: confirm where offered. Search
                 // fields only search on their action.
                 if step.get("confirm").and_then(Value::as_bool).unwrap_or(node.subrole == "AXSearchField") {
@@ -451,6 +480,42 @@ impl Engine {
             }
         }
         Ok(v)
+    }
+
+    fn took_focus(&mut self, el: &El) -> bool {
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_millis(300) {
+            if el.bool("AXFocused") == Some(true) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        false
+    }
+
+    /// Whether a menu command can run. An app in front knows; it may need a moment after it came
+    /// there. Apps in the background check their menus only when shown, so they are not believed.
+    fn unavailable(&mut self, sess: &Session, pid: i32, item: &El) -> bool {
+        if apps::frontmost_pid() != Some(pid) {
+            return false;
+        }
+        let t0 = Instant::now();
+        let mut raised = false;
+        while item.bool("AXEnabled") == Some(false) {
+            if t0.elapsed() > Duration::from_millis(700) {
+                return true;
+            }
+            if !raised && t0.elapsed() > Duration::from_millis(150) {
+                // Another window of the app may have come first.
+                if let Ok(w) = self.current_window(sess) {
+                    let _ = w.set_bool("AXMain", true);
+                    let _ = w.perform("AXRaise");
+                }
+                raised = true;
+            }
+            crate::cf::pump_run_loop(0.03);
+        }
+        false
     }
 
     fn check_bool(&mut self, el: &El, want: bool) -> bool {
@@ -575,7 +640,9 @@ impl Engine {
                     "caret" => None,
                     _ => Some(utf16_len(&old)),
                 };
-                let _ = el.set_bool("AXFocused", true);
+                if el.bool("AXFocused") != Some(true) && el.set_bool("AXFocused", true).is_ok() {
+                    self.took_focus(&el);
+                }
                 let placed = match pos {
                     Some(p) => el.set_range("AXSelectedTextRange", CFRange { location: p, length: 0 }).is_ok(),
                     None => true,
@@ -600,7 +667,15 @@ impl Engine {
             if let Some(w) = el.window() {
                 self.ensure_main(&w);
             }
-            let _ = el.set_bool("AXFocused", true);
+            if el.bool("AXFocused") != Some(true) {
+                let _ = el.set_bool("AXFocused", true);
+                // Another field that reports the focus would get the text.
+                if !self.took_focus(&el) && node.is_text_input() {
+                    if let Some(f) = El::app(pid).element("AXFocusedUIElement").filter(|f| *f != el).and_then(|f| read_one(&f)).filter(|n| n.is_text_input()) {
+                        return Err(format!("{} did not take the keyboard; {} has it", r.desc, tree::describe(&f)));
+                    }
+                }
+            }
             if clear {
                 input::key_chord(&self.src, self.dest(pid), crate::ffi::kCGEventFlagMaskCommand, 0);
                 input::key_chord(&self.src, self.dest(pid), 0, 51);
@@ -667,6 +742,9 @@ impl Engine {
                 // Background apps ignore key equivalents: press the menu item the shortcut stands for.
                 if flags & mods != 0 && self.lease.is_none() {
                     if let Some((item, path)) = self.menu_for_shortcut(pid, *flags, &key_name(spec)) {
+                        if self.unavailable(sess, pid, &item) {
+                            return Err(format!("{} is not available now; something may have to be selected first", path.join(" > ")));
+                        }
                         if item.perform("AXPress").is_ok() {
                             via_menu.push(path.join(" > "));
                             self.settle(pid, 40, 300);
@@ -757,6 +835,9 @@ impl Engine {
             }
             // Press the item. Background apps validate menus only when shown, so a stale
             // "disabled" is tried anyway; the keyboard shortcut is the fallback.
+            if self.unavailable(sess, t.pid, &item) {
+                return Err(format!("menu item {} is not available now; something may have to be selected first", trail.join(" > ")));
+            }
             let enabled = item.bool("AXEnabled").unwrap_or(true);
             let before = self.notes_count(t.pid);
             let mut tier = "ax";

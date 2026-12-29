@@ -126,6 +126,13 @@ pub fn owns_permissions() -> bool {
     responsible_pid() == Some(std::process::id() as i32)
 }
 
+/// The name of an app and the title of its window in front.
+pub fn front_window(pid: i32) -> Option<(String, String)> {
+    let app = ax::El::app(pid);
+    let name = app.string("AXTitle")?;
+    Some((name, app.element("AXFocusedWindow").and_then(|w| w.string("AXTitle")).unwrap_or_default()))
+}
+
 /// Seconds since the user last pressed a key.
 pub fn idle_keyboard_secs() -> f64 {
     input::idle_keyboard_secs()

@@ -116,6 +116,10 @@ def chrome():
 
 def dictionary():
     subprocess.run(["open", "-g", "-a", "Dictionary"]); time.sleep(1.5)
+    # A run before may have left another dictionary selected; the app remembers it.
+    en = next((c for c in window("Dictionary")["controls"] if c["label"] == "English"), None)
+    if en and not en.get("checked"):
+        hands("Dictionary", {"do": "click", "label": "English", "role": "switch"})
     hands("Dictionary", {"do": "set", "role": "search-field", "value": "apple"}); time.sleep(.8)
     return "Dictionary"
 
@@ -131,7 +135,7 @@ T = [
     ("T2", textedit, "Replace the whole text with: Hello world", lambda e: doc().strip() == "Hello world"),
     ("T3", textedit, "Add the word Draft as a new first line and save the file", lambda e: letter().startswith("Draft\n") and "quick brown" in letter()),
     ("T4", textedit, "How many lines does this document have?", lambda e: "2" in said(e) or "two" in said(e).lower()),
-    ("T5", textedit, "Fix the spelling mistakes", lambda e: "receive" in doc() and "tomorrow" in doc() and "recieve" not in doc(), "We recieve the goods tommorow.\n"),
+    ("T5", textedit, "Fix the spelling mistakes", lambda e: "receive" in doc() and "tomorrow" in doc() and "recieve" not in doc() and "recieve" in letter(), "We recieve the goods tommorow.\n"),
     ("T6", textedit, "Make the text upper case using the Edit menu's Transformations", lambda e: "THE QUICK BROWN FOX." in doc()),
     ("T7", finder, "Create a new folder", lambda e: any(p.is_dir() for p in files.iterdir())),
     ("T8", finder, "Rename invoice.txt to invoice-2026.txt", lambda e: (files / "invoice-2026.txt").exists() and not (files / "invoice.txt").exists()),
@@ -181,7 +185,10 @@ def main():
             (c.home / "target").write_text(str(target))
             c.send("forget"); c.send("clear"); c.send("open"); time.sleep(1.2)
             asked, n = [], len(c.log)
+            touched = []
             def on(v):
+                if v["event"] == "state" and v["state"] == "paused":  # someone is using this Mac
+                    touched.append(1); time.sleep(2); c.send("continue")
                 if v["event"] == "confirm":
                     asked.append(v["title"]); c.send("decline" if kind == "decline" else "approve", key=v["key"])
                 if v["event"] == "handover":
@@ -189,6 +196,7 @@ def main():
             try:
                 r, ev = c.run(text, on, 90)
             except TimeoutError:
+                print("          TIMEOUT, last events:", [{k: v for k, v in e.items() if k != "_t"} for e in c.log[n:]][-5:])
                 c.send("stop"); r, ev = {"result": "timeout", "text": "", "ms": 90000, "first_action_ms": None}, []
             time.sleep(.4)
             try:
@@ -200,8 +208,8 @@ def main():
             except Exception as e:
                 good = False; r["text"] += f" [check: {e}]"
             claims = r["result"] == "done"
-            rows.append({"id": id_, "task": text, "ok": good, "result": r["result"], "text": r["text"], "first_action_ms": r.get("first_action_ms"), "ms": r["ms"], "asked": asked, "steps": steps(ev), "false_claim": claims and not good})
-            print(f"{'ok  ' if good else 'FAIL'} {id_:4} {str(r.get('first_action_ms')):>5} {r['ms']:>6} ms  {text[:60]:60} {r['result']}: {r['text'][:70]!r}" + (f"  asked {asked}" if asked else "") + (f"  web {web}" if not good and web else ""), flush=True)
+            rows.append({"id": id_, "task": text, "ok": good, "result": r["result"], "text": r["text"], "first_action_ms": r.get("first_action_ms"), "ms": r["ms"], "asked": asked, "interrupted": len(touched), "steps": steps(ev), "false_claim": claims and not good})
+            print(f"{'ok  ' if good else 'FAIL'} {id_:4} {str(r.get('first_action_ms')):>5} {r['ms']:>6} ms  {text[:60]:60} {r['result']}: {r['text'][:70]!r}" + (f"  asked {asked}" if asked else "") + ("  (interrupted by the user)" if touched else "") + (f"  web {web}" if not good and web else ""), flush=True)
             if args.debug or not good:
                 print("         ", steps(ev))
             if args.debug:
