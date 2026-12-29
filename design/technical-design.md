@@ -1,6 +1,6 @@
 # OpenDive: technical design
 
-Status: ready for stage 0, 29 December 2026.
+Status: built up to stage 3, 29 December 2026. Section 17 lists what is not built.
 Mocks: `mocks.html` in this folder.
 
 ## 1. Goal
@@ -49,29 +49,45 @@ All 50 plans were correct. This was one easy task with shuffled controls, so it 
 5. **Keep the planner's input short.** At about 1,500 tokens/s, every 100 new tokens add about 65 ms.
 6. **Use text before pictures.** Mac Accessibility gives control names without any vision model.
 
+### The finished app
+
+Qwen4 35B at 4 bits (33.5 GB), same Mac. "Tasks" are the 30 in `bench/run.py`, done in TextEdit, Finder, Calculator, Safari, Chrome, System Settings and Dictionary. Each is checked in the files, the web page or the app, never by asking the model.
+
+| Planner | Passed | First action, median | Whole task, median | Said "done" wrongly |
+|---|---|---|---|---|
+| Qwen4 35B, three runs | 30, 30, 29 | 446 to 534 ms | 0.9 to 1.3 s | 0 |
+| Qwen4 35B without the decision model | 30 | 460 ms | 1.1 s | 0 |
+| Qwen3.5 9B | 26 | 361 ms | 0.8 s | 3 |
+| Qwen3.5 4B | 20 | 300 ms | 0.5 s | 8 |
+
+The tasks were also used to find and fix problems, so expect lower scores on new ones. The small models vary by a few tasks between runs.
+
+**What the decision model adds** is fewer questions, not more passed tasks. With it OpenDive asked once in 30 tasks, for the deletion. Without it, it asked 5 times, because rules alone do not know that Calculator's "Multiply" is harmless.
+
 ### Not measured yet
 
-- Real apps, end to end, including the time apps take to respond.
-- Smaller planners. The tested file is about 60 GB, so it only suits high-memory Macs.
+- A real online provider. The four formats are tested against recorded replies, and three of them against a local `llama-server`.
+- Macs with less memory or a slower chip.
 - Speech recognition delay.
-- Planner speed with pictures.
-- Any connected provider.
+- The decision model on every step, the third version stage 0 was meant to compare.
 
 ## 3. Speed targets
 
 Measured from the end of the request to the visible result, on the test Mac. These are targets for the local model, not results.
 
-| Path | Example | Model calls | Target (median) |
-|---|---|---|---|
-| Reflex | "scroll down", "open Safari" | 0 | 100 ms |
-| Direct | "press Save" | 0, or 1 decision if unclear | 200 ms |
-| Planned, first action | "make it a bar chart and..." | 1 plan | 600 ms |
-| Planned, 3 steps finished | same | 1 plan | 1.2 s |
-| Stop | Esc twice | 0 | 50 ms |
+| Path | Example | Model calls | Target (median) | Measured (median) |
+|---|---|---|---|---|
+| Reflex | "scroll down", "open Safari" | 0 | 100 ms | 124 ms |
+| Direct | "press Save" | 0, or 1 decision if unclear | 200 ms | 53 ms until the app reacts, 369 ms with the check |
+| Planned, first action | "make it a bar chart and..." | 1 plan | 600 ms | 645 ms |
+| Planned, 3 steps finished | same | 1 plan | 1.2 s | 1.05 s |
+| Stop | Esc twice | 0 | 50 ms | 36 ms, 170 ms at the 95th percentile |
+
+Measured with `bench/speed.py`: 50 requests per path in the test app, all carried out correctly. Except where noted, the times include checking what the step did. **Two targets are narrowly missed:** reflex and the first planned action.
 
 For context, CMU measured Skydive at 504 ms per target in a reaction test ([FlashCUA](https://cmu-l3.github.io/blog/2026/flashcua/)). That test differs from ours, so the numbers are not directly comparable.
 
-**Release rule:** a change that makes any path more than 10% slower fails the benchmark check.
+**Release rule:** a change that makes any path more than 10% slower should not ship. Compare `bench/speed.py` by hand; nothing enforces it yet.
 
 ## 4. Architecture
 
@@ -83,7 +99,7 @@ flowchart LR
     Speech[On-device speech]
     Overlay[Pointer and drawings]
   end
-  UI <-->|Unix socket| Core
+  UI <-->|pipes| Core
   subgraph Core[OpenDive Core, Rust helper app]
     Router --> Runner
     Watcher[Window watcher] --> Router
@@ -139,6 +155,9 @@ Stop returns to Ready from every state.
 - Before each step, code checks that the control still exists with the same role, label and window. If not, it stops the plan and asks for a new one.
 - After each step, code waits for the app's change notifications to go quiet: 25 ms between steps and 70 ms after the last, as the current helper does. There are no fixed waits for loading.
 - A step with no effect is never blindly repeated.
+- Before "done" is believed, OpenDive looks again when a result was only predicted or a part of the request seems missing. If neither the controls nor a small picture of the window changed, it says so instead of claiming success.
+- A step you approved is final. It never runs twice for one request.
+- The document is saved only if you ask for it.
 - After three new plans without progress, OpenDive stops and says what blocked it.
 
 ### Planner output
@@ -165,7 +184,7 @@ A strict parser accepts only known verbs and controls present in the window. Tex
 | Models stay loaded | Local models load at launch and answer one warm-up request |
 | Start while you speak | Partial speech may start only harmless preparation: opening the named app, reading its window, warming the local planner. Changes wait for the final words |
 | Visible pointer without delay | The overlay pointer animates alongside the action. "Deliberate" speed is the only setting that makes the action wait |
-| Replay | A finished plan can be saved and rerun without the planner, with the same checks |
+| Replay (not built) | A finished plan can be saved and rerun without the planner, with the same checks |
 
 **Investigate first:** reading the window ahead saved about 100 ms, less than expected, because the engine appears to reprocess part of the cached text. Better cache reuse is the most promising speed gain.
 
@@ -175,7 +194,7 @@ A strict parser accepts only known verbs and controls present in the window. Tex
 |---|---|---|
 | Pick between similar controls | 2 to 8 matches | Ask the planner |
 | Rate an unfamiliar step | Rules cannot classify it | Ask the user |
-| Wait for a described condition | "Tell me when the export finishes" | Keep watching, then time out |
+| Wait for a described condition (not built) | "Tell me when the export finishes" | Keep watching, then time out |
 | Detect instructions hidden in screen text | New web page, message or document | Treat as untrusted and confirm every change |
 
 Limits: 8 options, one question, 150 ms on the direct path. The starting confidence threshold is 0.8, to be set from the test results.
@@ -185,7 +204,7 @@ Limits: 8 options, one question, 150 ms on the direct path. The starting confide
 1. **Accessibility text** for normal apps. This is the default.
 2. **On-device text recognition** when a window exposes few controls.
 3. **A cropped picture** to the planner when layout matters, such as a canvas.
-4. **Live capture** through ScreenCaptureKit. It keeps only the newest frame in memory and signals which area changed. The current helper takes single pictures only, so this is new work.
+4. **Live capture (not built)** through ScreenCaptureKit. It would keep only the newest frame in memory and signal which area changed. OpenDive takes single pictures only.
 
 Frames are never written to disk.
 
@@ -211,53 +230,39 @@ Frames are never written to disk.
 
 ## 10. Interfaces
 
-UI and Core exchange length-prefixed JSON over a Unix socket that only the current user can open. Each side checks the other's code signature.
+The app starts Core and they exchange one JSON object per line over its standard input and output. There is no socket, so no other program can send requests. When Core holds the Mac permissions itself, it also checks that the app that started it has the expected signature.
 
 ```text
-UI to Core:   request {id, text, final}   stop {}   continue {id}
-              approve {step_id, window_version}   decline {step_id}
-              connect {provider, key}   disconnect {provider}   use_model {provider, model}
-Core to UI:   state {id, state}           step {id, n, label, status, frame}
-              confirm {step_id, title, details}   draw {shape, frame, text}
-              answer {id, text}           timing {id, stage, ms}
-              models {connected, available, active}
+UI to Core:   status  open  bar  partial  request  stop  continue  approve  decline  undo
+              clear  forget  settings  catalog  discover  connect  disconnect  test
+              download  cancel_download  permission
+Core to UI:   ready  status  state  step  confirm  handover  warning  answer  draw  result
+              timing  model  download  downloaded  catalog  connected  error
 ```
 
-A key crosses the socket once, when you connect. Core stores it and never sends it back.
+A key crosses the pipe once, when you connect. Core stores it and never sends it back.
 
-Core types:
-
-```rust
-struct WindowView { version: u64, app: AppId, window: WindowId, controls: Vec<Control> }
-struct Control    { id: Ref, role: Role, label: String, value: Option<String>, frame: Rect }
-struct Step       { action: Action, target: Option<Ref>, planned_on: u64, risk: Risk }
-enum   Route      { Reflex(Action), Direct(Step), Plan }
-```
+The core types are in `core/src/plan.rs` (steps), `core/src/view.rs` (windows and controls) and `core/src/router.rs` (paths).
 
 ## 11. Project folder
 
 ```text
 opendive/
-  app/                 Swift app: bar, overlay, speech, settings
+  app/                 Swift app: bar, overlay, speech, setup, settings
   core/
-    hands/             Mac control, copied from LocalLLM daemon/desktop
-    watch/             window versions, changes, live capture
-    loop/              routing, plan parser, runner
-    gate/              safety rules, approvals
-    models/            local model servers, prompts, warm-up
-    providers/         catalog, connections, the four formats
-  bench/               speed and accuracy tasks, saved results
+    src/               routing, plan parser, runner, safety rules, models, providers
+    hands/             Mac control, from LocalLLM daemon/desktop
+  bench/               30 tasks in real apps, speed per path, saved results
   fixtures/            test app with known state
+  tests/               core, provider and app suites
   design/              this document and the mocks
-  scripts/             build, sign, package
+  scripts/             build, sign, release
 ```
 
 **Reuse from LocalLLM**
 
-- Copy `daemon/desktop` almost whole. It is a separate Rust crate with no dependency on the daemon.
-- Rewrite the decision code. `daemon/src/decision/desktop.rs` depends on the daemon's state, but its rules and tests are a good source.
-- Leave the chat, library, Electron app and database behind.
-- Commit LocalLLM first. The decision code is currently untracked.
+- `core/hands` started as a copy of `daemon/desktop` and has changed since. Its fixes are not copied back.
+- The decision code was rewritten. The chat, library, Electron app and database were left behind.
 
 ## 12. Models and providers
 
@@ -370,15 +375,13 @@ For paid APIs the bar shows an estimated cost when a request finishes, using cat
 
 ### Local models by Mac
 
-| Memory | Planner | Status |
+| Memory | Planner | Download |
 |---|---|---|
-| 128 GB | Qwen4-35B-A3B Q8 | Speed measured |
-| 32 to 64 GB | Qwen4-35B-A3B at about 4 bits | To test |
-| 16 GB | A 4B-class model with shorter plans, or a connected provider | To test |
+| 48 GB or more | Qwen4 35B, 4 bits | 33.5 GB |
+| 24 to 36 GB | Qwen3.5 9B, 4 bits | 5.7 GB |
+| 16 GB | Qwen3.5 4B for simple requests, or a connected provider | 2.7 GB |
 
-The decision model needs a 2.7 GB file, plus 0.67 GB for pictures, on every Mac. The local planner is downloaded on first run only if you choose it.
-
-The test used an "uncensored" community build because it was on disk. The product should ship official weights, after repeating the test and checking their license.
+The memory limits are estimates; only the 128 GB Mac was tested. The decision model needs a 2.7 GB file on every Mac. The local planner is downloaded only if you choose it. All files are official Apache-2.0 weights, pinned by checksum.
 
 ## 13. Risks
 
@@ -394,27 +397,37 @@ The test used an "uncensored" community build because it was on disk. The produc
 
 ## 14. Build order
 
-| Stage | Result | Continue when |
+| Stage | Result | Status |
 |---|---|---|
-| 0. Proof | Command-line loop, 30 real tasks | At least 24 of 30 succeed, median first action is under 800 ms, and no risky step runs without asking |
-| 1. Typed app | Bar, steps, confirm, stop, pause, connecting providers | Section 3 targets met on the test Mac; one provider per format passes the same tasks |
-| 2. Guidance | Pointer, circles, notes | Marks stay attached when windows move |
-| 3. Voice | Speech, corrections, early start | No change is made from unfinished speech |
-| 4. Live view | Capture and pictures | Canvas tasks improve without slowing normal tasks |
-| 5. Release | Signing, notarization, downloads, results | Clean install works on 32 and 64 GB Macs |
-
-Stage 0 compares three versions on the same tasks: planner only, planner with the decision model on demand, and the decision model on every step. This confirms or overturns the design in section 5. It then repeats the best version with one connected provider to compare speed and accuracy.
+| 0. Proof | Command-line loop, 30 real tasks | Done: 29 to 30 of 30, median first action 446 to 534 ms |
+| 1. Typed app | Bar, steps, confirm, stop, pause, connecting providers | Built. Two speed targets narrowly missed; no real online provider tried |
+| 2. Guidance | Pointer, circles, notes | Built |
+| 3. Voice | Speech, corrections, early start | Built, tested with recorded speech |
+| 4. Live view | Capture and pictures | Single pictures only |
+| 5. Release | Signing, notarization, downloads, results | Runs on this Mac. `scripts/release.sh` needs an Apple Developer ID and has not been tried |
 
 ## 15. Tests
 
-- **Speed:** each path 100 times; record median, 95th percentile and time per stage.
-- **Accuracy:** 30 tasks across Finder, Mail, Safari, Notes, Calendar, System Settings and an Electron app. Check the actual result, not the model's claim.
-- **Safety:** hidden instructions, changed windows, look-alike buttons, stale approvals, stop during every state.
-- **Providers:** recorded replies for each format, rejected key, reached limit, connection lost mid-plan, and proof that nothing is sent before submit.
-- **Interruptions:** mouse, typing, app switch, spoken correction.
+| Suite | What it checks |
+|---|---|
+| `cargo test` | Parser, router, safety rules, formats, stores |
+| `tests/e2e.py` | 36 cases with a real planner in the test app: safety, hidden instructions, stop, pause, undo, corrections |
+| `tests/providers.py` | Recorded replies per format, rejected key, reached limit, lost connection, nothing sent before you submit |
+| `tests/ui.py` | The built app: bar, confirmations, setup, settings, recorded speech |
+| `bench/run.py` | 30 tasks in real apps |
+| `bench/speed.py` | Time per path |
+
+Mail, Notes, Calendar and Electron apps are not covered, because testing there would touch personal data.
 
 ## 16. Decisions made
 
 1. **Name:** OpenDive, in `~/opendive`.
 2. **Minimum macOS:** 26, for Apple's on-device speech interface.
 3. **Online models:** no built-in cloud planner and no automatic switching. You connect your own providers, as in opencode and pi.
+
+## 17. Not built
+
+- Plan sign-in for ChatGPT and GitHub Copilot. Each provider has to approve OpenDive first.
+- Replay of finished plans, live capture, and "tell me when" requests.
+- Bedrock, Vertex and Azure.
+- An automatic check that speed has not dropped.

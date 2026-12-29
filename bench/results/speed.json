@@ -1,0 +1,62 @@
+{
+ "model": "local/qwen4-35b",
+ "paths": {
+  "reflex": {
+   "n": 50,
+   "right": 50,
+   "first_action_ms": {
+    "median": 124,
+    "p95": 128
+   },
+   "finished_ms": {
+    "median": 124,
+    "p95": 128
+   }
+  },
+  "direct": {
+   "n": 50,
+   "right": 50,
+   "first_action_ms": {
+    "median": 369,
+    "p95": 381
+   },
+   "finished_ms": {
+    "median": 369,
+    "p95": 381
+   },
+   "app_received_ms": {
+    "median": 53,
+    "p95": 61
+   }
+  },
+  "planned, one step": {
+   "n": 50,
+   "right": 50,
+   "first_action_ms": {
+    "median": 555,
+    "p95": 590
+   },
+   "finished_ms": {
+    "median": 1086,
+    "p95": 1126
+   }
+  },
+  "planned, three steps": {
+   "n": 50,
+   "right": 50,
+   "first_action_ms": {
+    "median": 645,
+    "p95": 766
+   },
+   "finished_ms": {
+    "median": 1047,
+    "p95": 1157
+   }
+  },
+  "stop": {
+   "n": 50,
+   "median": 36,
+   "p95": 170
+  }
+ }
+}

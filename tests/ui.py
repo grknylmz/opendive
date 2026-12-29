@@ -30,8 +30,9 @@ class App:
         return json.loads(r.stdout)
 
     def text(self):
-        r = self.do({"do": "view", "max": 9000})
-        return r["results"][1]["text"] if r["ok"] else str(r["error"])
+        # Marks on the screen are windows too: name the bar's.
+        r = self.do({"do": "use", "window": "OpenDive", "look": False}, {"do": "view", "max": 9000})
+        return r["results"][2]["text"] if r["ok"] else str(r["error"])
 
     def until(self, what, seconds=20):
         t = time.time()
@@ -44,6 +45,10 @@ class App:
         raise TimeoutError(f"no {what!r} in:\n{s}")
 
     def ask(self, text):
+        for _ in range(60):  # the bar takes a request again once the last one ended
+            if self.do({"do": "read", "role": "text-field"})["ok"]:
+                break
+            time.sleep(.15)
         r = self.do({"do": "focus", "role": "text-field"}, {"do": "set", "role": "text-field", "value": text}, {"do": "wait", "text": "Go"})
         assert r["ok"], r
         r = self.do({"do": "click", "label": "Go", "role": "button"})
