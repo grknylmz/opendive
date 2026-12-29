@@ -466,7 +466,18 @@ impl Run {
                             self.doubted = true;
                             return Turn::Again { problem: Some("nothing has been done yet. Here is the window again, with the text drawn as pixels. Write done only if it already shows exactly what was asked for; if something asked for is nowhere, write fail".into()), progress, closely: true };
                         }
-                        Did::End(o) => return Turn::Finished(o),
+                        Did::End(o) => {
+                            // An online provider reports what the request used right after the last line.
+                            let until = Instant::now() + Duration::from_millis(400);
+                            while !ep.local && !ended && matches!(o, Outcome::Done(_)) {
+                                match self.rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                                    Ok(In::Plan(n, Event::Usage(u))) if n == no => self.count(ep, u),
+                                    Ok(In::Plan(n, Event::Text(_))) if n == no => {}
+                                    _ => break,
+                                }
+                            }
+                            return Turn::Finished(o);
+                        }
                     }
                 }
                 if ended && told && !progress {

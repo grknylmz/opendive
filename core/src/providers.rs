@@ -70,6 +70,14 @@ fn catalog_of(bytes: &[u8]) -> Option<HashMap<String, Provider>> {
 }
 
 pub fn is_local(base: &str) -> bool {
+    // Tests treat one server on this Mac as if it were online; this only ever adds restrictions.
+    if std::env::var("OPENDIVE_TREAT_AS_ONLINE").is_ok_and(|o| !o.is_empty() && base.contains(&o)) {
+        return false;
+    }
+    on_this_mac(base)
+}
+
+fn on_this_mac(base: &str) -> bool {
     reqwest::Url::parse(base).ok().and_then(|u| u.host_str().map(|h| matches!(h, "localhost" | "127.0.0.1" | "[::1]" | "::1"))).unwrap_or(false)
 }
 
@@ -78,7 +86,7 @@ pub fn check_address(base: &str) -> Result<(), String> {
     let u = reqwest::Url::parse(base).map_err(|_| "That is not a web address".to_string())?;
     match u.scheme() {
         "https" => Ok(()),
-        "http" if is_local(base) => Ok(()),
+        "http" if on_this_mac(base) => Ok(()),
         _ => Err("The address must start with https://, unless the server runs on this Mac".into()),
     }
 }
