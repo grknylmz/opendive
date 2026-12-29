@@ -101,6 +101,8 @@ pub struct Run {
     only_selected: bool,
     /// The last step selected all text.
     selected_all: bool,
+    /// A save nobody asked for was left out.
+    not_saved: bool,
     /// What the user approved in this request, with what it was approved for.
     approved: Vec<(String, Vec<(String, String)>)>,
     approved_last: bool,
@@ -135,7 +137,7 @@ enum Did {
 
 impl Run {
     pub fn new(ctx: Arc<Ctx>, h: Handle, rx: mpsc::Receiver<In>) -> Run {
-        Run { ctx, h, rx, held: VecDeque::new(), started: Instant::now(), view: View::default(), tainted: false, moved: false, stale: false, changed: false, doubted: false, ran: None, repeats: 0, want_pixels: false, predicted: 0, checked: 0, checked_text: String::new(), fruitless: false, no_reaction: false, only_selected: false, selected_all: false, approved: vec![], approved_last: false, was_front: None, changed_app: false, front_at_start: opendive_hands::apps::frontmost_pid(), step_no: 0, done: vec![], undo: vec![], undoable: true, usage: Usage::default(), cost: None, first_action: None }
+        Run { ctx, h, rx, held: VecDeque::new(), started: Instant::now(), view: View::default(), tainted: false, moved: false, stale: false, changed: false, doubted: false, ran: None, repeats: 0, want_pixels: false, predicted: 0, checked: 0, checked_text: String::new(), fruitless: false, no_reaction: false, only_selected: false, selected_all: false, not_saved: false, approved: vec![], approved_last: false, was_front: None, changed_app: false, front_at_start: opendive_hands::apps::frontmost_pid(), step_no: 0, done: vec![], undo: vec![], undoable: true, usage: Usage::default(), cost: None, first_action: None }
     }
 
     fn state(&self, s: &str) {
@@ -655,14 +657,15 @@ impl Run {
             };
         }
         // Everything is selected and new text follows: that replaces it.
-        if let (Action::Type(t), Some(c)) = (&step.action, step.target.as_deref().and_then(|t| self.view.control(t))) {
+        if let (Action::Type(t) | Action::TypeFirst(t), Some(c)) = (&step.action, step.target.as_deref().and_then(|t| self.view.control(t))) {
             if self.selected_all && matches!(c.role.as_str(), "text-area" | "text-field" | "search-field" | "combo-box") {
                 return self.exec(&Step::new(Action::Set(t.clone()), step.target.as_deref()), named);
             }
         }
         match &step.action {
             Action::Look { .. } => return Did::Look,
-            Action::Done(s) => return Did::End(Outcome::Done(if s.is_empty() { self.done.last().map(|s| s.trim_start_matches("Say: ").to_string()).unwrap_or("Nothing was changed".into()) } else { s.clone() })),
+            // The model may believe that a save it was denied has happened.
+            Action::Done(s) => return Did::End(Outcome::Done(if s.is_empty() || self.not_saved && wants_saving(s) { self.done.last().map(|s| s.trim_start_matches("Say: ").to_string()).unwrap_or("Nothing was changed".into()) } else { s.clone() })),
             Action::Fail(s) => return Did::End(Outcome::Failed(if s.is_empty() { "It cannot be done here".into() } else { s.clone() })),
             Action::Ask(q) => return Did::End(Outcome::Question(q.clone())),
             Action::Say(s) => {
@@ -719,6 +722,7 @@ impl Run {
         }
         // Saving overwrites the file, which no undo here brings back: only when it was asked for.
         if saves(&step.action) && !wants_saving(&self.h.text) {
+            self.not_saved = true;
             return Did::Ok;
         }
         if self.step_no >= MAX_STEPS {
