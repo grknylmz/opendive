@@ -300,7 +300,7 @@ impl Engine {
                     // Text is focused without the pointer; the cursor stays where it was.
                     tier = "ax";
                 } else if let Some(e) = ancestor_with(&el, "AXPress", if role == "AXStaticText" || role == "AXImage" { 3 } else { 0 }) {
-                    match e.perform("AXPress") {
+                    match self.press(pid, &e) {
                         Ok(()) => tier = "ax",
                         // Some apps answer "cannot complete" while still acting (modal dialogs).
                         Err(crate::ffi::kAXErrorCannotComplete) => tier = "ax",
@@ -1066,7 +1066,8 @@ impl Engine {
             }
             .clamp(0.0, 1.0);
             if bar.set_num("AXValue", target).is_ok() {
-                self.settle(pid, 50, 300);
+                // The bar itself says where it is; only the redraw is waited for.
+                self.settle(pid, 25, 300);
                 let now = bar.get("AXValue").ok().and_then(|x| x.as_num()).unwrap_or(target);
                 v["position"] = json!((now * 1000.0).round() / 1000.0);
                 v["at_end"] = json!(now >= 0.999);

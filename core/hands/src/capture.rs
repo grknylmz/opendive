@@ -4,7 +4,7 @@
 
 use std::ffi::c_void;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -36,7 +36,7 @@ impl Drop for Img {
     }
 }
 
-fn shareable_content() -> Result<Retained<SCShareableContent>, String> {
+fn shareable_content(wait: Duration) -> Result<Retained<SCShareableContent>, String> {
     let (tx, rx) = mpsc::channel::<Result<usize, String>>();
     let block = RcBlock::new(move |content: *mut SCShareableContent, error: *mut NSError| {
         if !content.is_null() {
@@ -49,23 +49,32 @@ fn shareable_content() -> Result<Retained<SCShareableContent>, String> {
         }
     });
     unsafe { SCShareableContent::getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler(true, false, &block) };
-    match rx.recv_timeout(Duration::from_secs(8)) {
+    match rx.recv_timeout(wait) {
         Ok(Ok(p)) => Ok(unsafe { Retained::from_raw(p as *mut SCShareableContent) }.expect("content")),
         Ok(Err(e)) => Err(format!("screen capture unavailable: {e} (grant Screen Recording to OpenDive Core in System Settings → Privacy & Security)")),
-        Err(_) => Err("screen capture did not answer within 8 s".into()),
+        Err(_) => Err("screen capture did not answer".into()),
     }
 }
 
 /// Captures one window by its CGWindowID; `max_px` caps the long edge of the result.
-pub fn capture_window(window_id: u32, max_px: usize) -> Result<Img, String> {
-    match capture_sck(window_id, max_px) {
+///
+/// The system's capture service sometimes stalls (busy Mac, another app capturing). A request must
+/// not freeze with it: waiting is limited, and for a while after a stall it is not asked again.
+pub fn capture_window(window_id: u32, max_px: usize, wait: Duration) -> Result<Img, String> {
+    static STALLED: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    if STALLED.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
+        return capture_legacy(window_id).map(|i| scale(&i, max_px)).ok_or("screen capture is not answering".into());
+    }
+    let r = capture_sck(window_id, max_px, wait);
+    *STALLED.lock().unwrap() = r.as_ref().is_err_and(|e| e.contains("did not answer")).then(Instant::now);
+    match r {
         Ok(img) => Ok(img),
         Err(e) => capture_legacy(window_id).map(|i| scale(&i, max_px)).ok_or(e),
     }
 }
 
-fn capture_sck(window_id: u32, max_px: usize) -> Result<Img, String> {
-    let content = shareable_content()?;
+fn capture_sck(window_id: u32, max_px: usize, wait: Duration) -> Result<Img, String> {
+    let content = shareable_content(wait)?;
     let windows = unsafe { content.windows() };
     let mut found: Option<Retained<SCWindow>> = None;
     for w in windows.iter() {
@@ -112,10 +121,10 @@ fn capture_sck(window_id: u32, max_px: usize) -> Result<Img, String> {
         }
     });
     unsafe { SCScreenshotManager::captureImageWithFilter_configuration_completionHandler(&filter, &config, Some(&block)) };
-    match rx.recv_timeout(Duration::from_secs(8)) {
+    match rx.recv_timeout(wait) {
         Ok(Ok(p)) => Ok(Img(p as CGImageRef)),
         Ok(Err(e)) => Err(format!("capture failed: {e}")),
-        Err(_) => Err("capture did not answer within 8 s".into()),
+        Err(_) => Err("screen capture did not answer".into()),
     }
 }
 

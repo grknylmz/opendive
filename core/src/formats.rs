@@ -110,7 +110,10 @@ pub fn request(e: &Endpoint, system: &str, msgs: &[Msg], max: u32) -> Request {
                 b["temperature"] = json!(0);
             }
             match e.provider.as_str() {
-                "local" => b["cache_prompt"] = json!(true),
+                "local" => {
+                    b["cache_prompt"] = json!(true);
+                    b["grammar"] = json!(crate::plan::GRAMMAR);
+                }
                 "openrouter" if e.thinking.effort.is_some() || e.thinking.toggle => b["reasoning"] = if e.thinking.toggle { json!({ "enabled": false }) } else { json!({ "effort": e.thinking.effort }) },
                 "deepseek" | "zai" | "zhipuai" if e.thinking.toggle => b["thinking"] = json!({ "type": "disabled" }),
                 "ollama" => b["reasoning_effort"] = json!("none"),

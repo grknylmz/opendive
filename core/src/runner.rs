@@ -95,6 +95,9 @@ pub struct Run {
     checked: u32,
     checked_text: String,
     fruitless: bool,
+    /// The text of a dialog that was open before the request, and of one `done` was refused for.
+    first_dialog: String,
+    asked_about: String,
     /// The app itself did not react to the last step.
     no_reaction: bool,
     /// The last step only selected an item in a list.
@@ -143,7 +146,7 @@ enum Did {
 
 impl Run {
     pub fn new(ctx: Arc<Ctx>, h: Handle, rx: mpsc::Receiver<In>) -> Run {
-        Run { ctx, h, rx, held: VecDeque::new(), started: Instant::now(), view: View::default(), tainted: false, moved: false, stale: false, changed: false, doubted: false, ran: None, repeats: 0, want_pixels: false, predicted: 0, checked: 0, checked_text: String::new(), fruitless: false, no_reaction: false, only_selected: false, selected_all: false, not_saved: false, shot: None, said: false, approved: vec![], approved_last: false, was_front: None, changed_app: false, windows_before: None, seen: Default::default(), step_no: 0, done: vec![], undo: vec![], undoable: true, usage: Usage::default(), cost: None, first_action: None }
+        Run { ctx, h, rx, held: VecDeque::new(), started: Instant::now(), view: View::default(), tainted: false, moved: false, stale: false, changed: false, doubted: false, ran: None, repeats: 0, want_pixels: false, predicted: 0, checked: 0, checked_text: String::new(), fruitless: false, first_dialog: String::new(), asked_about: String::new(), no_reaction: false, only_selected: false, selected_all: false, not_saved: false, shot: None, said: false, approved: vec![], approved_last: false, was_front: None, changed_app: false, windows_before: None, seen: Default::default(), step_no: 0, done: vec![], undo: vec![], undoable: true, usage: Usage::default(), cost: None, first_action: None }
     }
 
     fn state(&self, s: &str) {
@@ -196,6 +199,7 @@ impl Run {
         if self.cancelled() {
             return Outcome::Stopped;
         }
+        self.first_dialog = self.view.dialog.clone();
         if let Route::Direct { verb, name } = &route {
             if let Some(o) = self.direct(*verb, name) {
                 return o;
@@ -558,6 +562,14 @@ impl Run {
                             // Values are read back as they are set. What clicks, keys and menus led to
                             // was only predicted: look at it before calling it done.
                             Did::End(Outcome::Done(_)) if self.moved => return Turn::Again { problem: None, progress: true, closely: false },
+                            Did::End(Outcome::Done(_)) if !self.stale && self.open_question().is_some() => {
+                                let q = self.open_question().unwrap_or_default();
+                                if self.asked_about == q {
+                                    return Turn::Finished(Outcome::Unsure(format!("{} is still asking: {q}", self.view.app)));
+                                }
+                                self.asked_about = q;
+                                return Turn::Again { problem: Some("the app shows a dialog and waits for an answer, so the request is not finished. Press the button that carries out the request, or ask the user".into()), progress: true, closely: false };
+                            }
                             Did::End(Outcome::Done(_)) if self.unseen() => {
                                 self.checked = self.step_no;
                                 self.checked_text = self.view.text.clone();
@@ -651,21 +663,43 @@ impl Run {
     /// the window needs no second look.
     fn unseen(&mut self) -> bool {
         // Something the user approved is final: looking for its effect only invites doing it twice.
-        if self.checked == self.step_no || self.approved_last {
+        if self.checked == self.step_no {
+            return false;
+        }
+        // A question the app itself asks now, or another window, is never the end of it.
+        if self.stale && self.predicted > 0 && (self.approved_last || self.predicted == 1) {
+            let (old, n) = (self.view.clone(), self.predicted);
+            let ok = self.take_view().is_ok();
+            self.stale = true;
+            if !ok || self.view.window != old.window || !self.view.dialog.is_empty() && self.view.dialog != old.dialog {
+                // The planner is told what changed since the window it knows.
+                self.view = old;
+                self.predicted = n;
+                return true;
+            }
+            self.predicted = if self.view.text == old.text { 2 } else { 0 };
+        }
+        if self.approved_last {
             return false;
         }
         // Fewer steps than things asked for, or something only selected: a part may be forgotten.
-        if (self.step_no as usize) < parts(&self.h.text) || self.only_selected {
+        if self.only_selected {
             return true;
         }
+        // It has seen the window since its last step.
         if !self.stale {
             return false;
         }
-        if self.predicted == 0 {
-            return false;
+        if (self.step_no as usize) < parts(&self.h.text) {
+            return true;
         }
-        let before = self.view.text.clone();
-        self.predicted > 1 || self.take_view().is_err() || self.view.text == before
+        self.predicted > 0
+    }
+
+    /// What the app itself asks in a dialog that came up during this request.
+    fn open_question(&self) -> Option<String> {
+        let d = &self.view.dialog;
+        (self.changed && !d.is_empty() && *d != self.first_dialog).then(|| clip(d, 200))
     }
 
     fn count(&mut self, ep: &Endpoint, u: Usage) {

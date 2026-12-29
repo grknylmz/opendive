@@ -459,7 +459,9 @@ impl Engine {
         };
         let id = w.window_id().ok_or("this window has no window-server id (cannot capture it)")?;
         let frame = w.frame().ok_or("window has no frame")?;
-        let img = capture::capture_window(id, max_px)?;
+        // A glance only helps when it is quick; a picture that is needed may take longer.
+        let quick = step.get("do").and_then(Value::as_str) == Some("glance");
+        let img = capture::capture_window(id, max_px, Duration::from_millis(if quick { 600 } else { 3000 }))?;
         Ok((img, frame, w))
     }
 

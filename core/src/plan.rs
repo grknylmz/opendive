@@ -366,6 +366,19 @@ impl Lines {
     }
 }
 
+/// The step language for the model on this Mac: it cannot write anything else, and every plan ends
+/// in done, look, ask or fail. Same words as `parse_one`.
+pub const GRAMMAR: &str = r##"root ::= (step "\n")* last "\n"?
+step ::= press | "set " ref " " (str | "on" | "off" | num) | "type " (ref " " ("first ")?)? str | "select " ref " " str | "key " chord | "menu " item (" > " item)+ | "scroll " (ref | "up" | "down" | "left" | "right" | "top" | "bottom") | "drag " ref " " ref | "use " str | "window " str | "open " str (" in " str)? | "wait " str | ("point " | "circle ") ref " " str | ("note " | "say ") str
+last ::= "done" (" " str)? | "look" (" closely")? | "ask " str | "fail " str
+press ::= ("click " | "double " | "right ") (ref (" " str)? | str)
+ref ::= [eo] [0-9]{1,6}
+num ::= "-"? [0-9]{1,9} ("." [0-9]{1,6})?
+chord ::= [a-z0-9+]{1,30} | ([a-z]+ "+")+ [^ \n"]
+item ::= [^ \n>"] [^\n>"]{0,79}
+str ::= "\"" ([^"\\\n] | "\\" [^\n])* "\""
+"##;
+
 pub const SYSTEM: &str = r#"You are OpenDive. You operate apps on a Mac by writing steps, one per line. Each line runs as soon as you write it. Write steps only: no explanations, no JSON, no Markdown, and never two steps on one line.
 
 Steps:
@@ -445,6 +458,13 @@ mod tests {
         assert_eq!(p("click \"7\"").target.as_deref(), Some("\"7\""));
         for s in ["Sure! Here is the plan:", "click Save", "click e5 now", "click", "select e5 Bar", "type e5", "{\"do\":\"click\"}", "set \"x\"", "menu File", "click e5\" onclick", "rm -rf /", "use Safari", "key cmd s"] {
             assert!(parse(s).is_err(), "{s} should be rejected");
+        }
+    }
+
+    #[test]
+    fn the_grammar_knows_every_verb() {
+        for v in VERBS {
+            assert!(GRAMMAR.contains(&format!("\"{v}")), "{v}");
         }
     }
 

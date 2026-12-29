@@ -5,58 +5,58 @@
    "n": 50,
    "right": 50,
    "first_action_ms": {
-    "median": 124,
-    "p95": 128
+    "median": 202,
+    "p95": 317
    },
    "finished_ms": {
-    "median": 124,
-    "p95": 128
+    "median": 202,
+    "p95": 317
    }
   },
   "direct": {
    "n": 50,
    "right": 50,
    "first_action_ms": {
-    "median": 369,
-    "p95": 381
+    "median": 165,
+    "p95": 177
    },
    "finished_ms": {
-    "median": 369,
-    "p95": 381
+    "median": 165,
+    "p95": 177
    },
    "app_received_ms": {
-    "median": 53,
-    "p95": 61
+    "median": 39,
+    "p95": 50
    }
   },
   "planned, one step": {
    "n": 50,
    "right": 50,
    "first_action_ms": {
-    "median": 555,
-    "p95": 590
+    "median": 517,
+    "p95": 542
    },
    "finished_ms": {
-    "median": 1086,
-    "p95": 1126
+    "median": 734,
+    "p95": 760
    }
   },
   "planned, three steps": {
    "n": 50,
    "right": 50,
    "first_action_ms": {
-    "median": 645,
-    "p95": 766
+    "median": 331,
+    "p95": 566
    },
    "finished_ms": {
-    "median": 1047,
-    "p95": 1157
+    "median": 733,
+    "p95": 957
    }
   },
   "stop": {
    "n": 50,
-   "median": 36,
-   "p95": 170
+   "median": 37,
+   "p95": 106
   }
  }
 }

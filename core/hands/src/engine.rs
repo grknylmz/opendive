@@ -146,6 +146,8 @@ pub struct Engine {
     pub menu_names: HashMap<i32, Vec<String>>,
     /// This call brought an app to the front on purpose.
     pub fronted: bool,
+    /// A press whose control is still animating (see `press`).
+    pub pressing: Option<std::thread::JoinHandle<Result<(), i32>>>,
 }
 
 pub type StepResult = Result<Value, String>;
@@ -187,6 +189,7 @@ impl Engine {
             job_index: 0,
             clip_saved: None,
             menus: HashMap::new(),
+            pressing: None,
             last_in_batch: true,
             pending_guard: None,
             allowed: Vec::new(),
@@ -385,6 +388,10 @@ impl Engine {
     }
 
     fn dispatch(&mut self, sess: &mut Session, op: &str, step: &Value, guard: &crate::guard::Guard) -> StepResult {
+        // Reading works while a button is still held down; acting and pictures wait for it.
+        if !matches!(op, "use" | "view" | "read" | "get" | "frame" | "windows" | "apps" | "find" | "snapshot" | "tree") {
+            self.release();
+        }
         match op {
             "apps" => self.step_apps(step),
             "open" | "launch" => self.step_open(sess, step),
@@ -513,6 +520,34 @@ impl Engine {
             }
         }
         total
+    }
+
+    /// Presses a control and returns once the app has reacted. AppKit holds a pressed button down
+    /// for 100 ms (longer for a napping app) and only then answers, though its action ran at once.
+    pub fn press(&mut self, pid: i32, el: &El) -> Result<(), i32> {
+        self.release();
+        let before = self.notes_count(pid);
+        let e = el.clone();
+        let t = Instant::now();
+        let Ok(h) = std::thread::Builder::new().name("press".into()).spawn(move || e.perform("AXPress")) else { return el.perform("AXPress") };
+        loop {
+            if h.is_finished() {
+                return h.join().unwrap_or(Err(crate::ffi::kAXErrorCannotComplete));
+            }
+            pump_run_loop(0.003);
+            // A refusal comes at once: leave time for it.
+            if self.notes_count(pid) > before && t.elapsed() > Duration::from_millis(15) {
+                self.pressing = Some(h);
+                return Ok(());
+            }
+        }
+    }
+
+    /// Waits for the last press to end.
+    pub fn release(&mut self) {
+        if let Some(h) = self.pressing.take() {
+            let _ = h.join();
+        }
     }
 
     /// Settling after an action: a short quiet window between the steps of a batch, a longer
