@@ -55,14 +55,14 @@ Qwen4 35B at 4 bits (33.5 GB), same Mac. "Tasks" are the 30 in `bench/run.py`, d
 
 | Planner | Passed | First action, median | Whole task, median | Said "done" wrongly |
 |---|---|---|---|---|
-| Qwen4 35B, three runs | 30, 30, 29 | 446 to 534 ms | 0.9 to 1.3 s | 0 |
-| Qwen4 35B without the decision model | 30 | 460 ms | 1.1 s | 0 |
+| Qwen4 35B, three runs | 30, 30, 30 | 377 to 414 ms | 0.7 to 0.8 s | 0 |
+| Qwen4 35B without the decision model | 30 | 392 ms | 0.8 s | 0 |
 | Qwen3.5 9B | 26 | 361 ms | 0.8 s | 3 |
-| Qwen3.5 4B | 20 | 300 ms | 0.5 s | 8 |
+| Qwen3.5 4B | 25 | 296 ms | 0.6 s | 3 |
 
 The tasks were also used to find and fix problems, so expect lower scores on new ones. The small models vary by a few tasks between runs.
 
-**What the decision model adds** is fewer questions, not more passed tasks. With it OpenDive asked once in 30 tasks, for the deletion. Without it, it asked 5 times, because rules alone do not know that Calculator's "Multiply" is harmless.
+**What the decision model adds** is fewer questions, not more passed tasks. With it OpenDive asked 1 to 3 times in 30 tasks. Without it, it asked 7 times, because rules alone do not know that Calculator's "Multiply" is harmless. It also judges "tell me when": in 47 labelled cases (`bench/when.py`) it never spoke too early and missed one.
 
 ### Not measured yet
 
@@ -77,17 +77,22 @@ Measured from the end of the request to the visible result, on the test Mac. The
 
 | Path | Example | Model calls | Target (median) | Measured (median) |
 |---|---|---|---|---|
-| Reflex | "scroll down", "open Safari" | 0 | 100 ms | 124 ms |
-| Direct | "press Save" | 0, or 1 decision if unclear | 200 ms | 53 ms until the app reacts, 369 ms with the check |
-| Planned, first action | "make it a bar chart and..." | 1 plan | 600 ms | 645 ms |
-| Planned, 3 steps finished | same | 1 plan | 1.2 s | 1.05 s |
-| Stop | Esc twice | 0 | 50 ms | 36 ms, 170 ms at the 95th percentile |
+| Reflex | "scroll down", "open Safari" | 0 | 100 ms | 91 ms |
+| Direct | "press Save" | 0, or 1 decision if unclear | 200 ms | 41 ms until the app reacts, 152 ms with the check |
+| Planned, first action | "make it a bar chart and..." | 1 plan | 600 ms | 337 to 528 ms |
+| Planned, 3 steps finished | same | 1 plan | 1.2 s | 0.71 s |
+| Stop | Esc twice | 0 | 50 ms | 35 ms, 113 ms at the 95th percentile |
 
-Measured with `bench/speed.py`: 50 requests per path in the test app, all carried out correctly. Except where noted, the times include checking what the step did. **Two targets are narrowly missed:** reflex and the first planned action.
+Measured with `bench/speed.py`: 50 requests per path in the test app, sent one second after the bar opens, all carried out correctly. Except where noted, the times include checking what the step did. Sent only 0.35 s after opening, before the window is read ahead, the first planned action of three steps took about 650 ms.
+
+What made the difference:
+
+- **The local planner can only write steps.** A grammar (`plan.rs`) keeps it from spending 100 to 180 ms on a preamble, and makes every plan end in done, look, ask or fail. It also helped the small models.
+- **A press is not waited out.** AppKit holds a pressed button for 100 ms, and for 200 ms or more in an app that is napping, although its action ran at once. OpenDive goes on when the app reports the effect and waits for the button only before the next step.
 
 For context, CMU measured Skydive at 504 ms per target in a reaction test ([FlashCUA](https://cmu-l3.github.io/blog/2026/flashcua/)). That test differs from ours, so the numbers are not directly comparable.
 
-**Release rule:** a change that makes any path more than 10% slower should not ship. Compare `bench/speed.py` by hand; nothing enforces it yet.
+**Release rule:** a change that makes any path more than 10% slower should not ship. `bench/speed.py --check` fails in that case.
 
 ## 4. Architecture
 
@@ -155,6 +160,7 @@ Stop returns to Ready from every state.
 - Before each step, code checks that the control still exists with the same role, label and window. If not, it stops the plan and asks for a new one.
 - After each step, code waits for the app's change notifications to go quiet: 25 ms between steps and 70 ms after the last, as the current helper does. There are no fixed waits for loading.
 - A step with no effect is never blindly repeated.
+- A dialog the app opened during the request is never "done", and nothing is said about a window that was not read since the last step.
 - Before "done" is believed, OpenDive looks again when a result was only predicted or a part of the request seems missing. If neither the controls nor a small picture of the window changed, it says so instead of claiming success.
 - A step you approved is final. It never runs twice for one request.
 - The document is saved only if you ask for it.
@@ -184,7 +190,7 @@ A strict parser accepts only known verbs and controls present in the window. Tex
 | Models stay loaded | Local models load at launch and answer one warm-up request |
 | Start while you speak | Partial speech may start only harmless preparation: opening the named app, reading its window, warming the local planner. Changes wait for the final words |
 | Visible pointer without delay | The overlay pointer animates alongside the action. "Deliberate" speed is the only setting that makes the action wait |
-| Replay (not built) | A finished plan can be saved and rerun without the planner, with the same checks |
+| Replay | "Do that again", or a remembered request asked in the same words, runs its steps without the planner. Controls are found again by role and name, and risky steps are asked about each time. If the window no longer fits, the planner takes over |
 
 **Investigate first:** reading the window ahead saved about 100 ms, less than expected, because the engine appears to reprocess part of the cached text. Better cache reuse is the most promising speed gain.
 
@@ -194,7 +200,7 @@ A strict parser accepts only known verbs and controls present in the window. Tex
 |---|---|---|
 | Pick between similar controls | 2 to 8 matches | Ask the planner |
 | Rate an unfamiliar step | Rules cannot classify it | Ask the user |
-| Wait for a described condition (not built) | "Tell me when the export finishes" | Keep watching, then time out |
+| Wait for a described condition | "Tell me when the export finishes" | Keep watching, for up to two hours |
 | Detect instructions hidden in screen text | New web page, message or document | Treat as untrusted and confirm every change |
 
 Limits: 8 options, one question, 150 ms on the direct path. The starting confidence threshold is 0.8, to be set from the test results.
@@ -204,7 +210,7 @@ Limits: 8 options, one question, 150 ms on the direct path. The starting confide
 1. **Accessibility text** for normal apps. This is the default.
 2. **On-device text recognition** when a window exposes few controls.
 3. **A cropped picture** to the planner when layout matters, such as a canvas.
-4. **Live capture (not built)** through ScreenCaptureKit. It would keep only the newest frame in memory and signal which area changed. OpenDive takes single pictures only.
+4. **Live capture** through ScreenCaptureKit while waiting for something. It keeps only the newest frame in memory and signals which area changed, so text drawn as pixels is read only when something moved. Other pictures are taken one at a time, with a limit on how long the system may take.
 
 Frames are never written to disk.
 
@@ -399,11 +405,11 @@ The memory limits are estimates; only the 128 GB Mac was tested. The decision mo
 
 | Stage | Result | Status |
 |---|---|---|
-| 0. Proof | Command-line loop, 30 real tasks | Done: 29 to 30 of 30, median first action 446 to 534 ms |
-| 1. Typed app | Bar, steps, confirm, stop, pause, connecting providers | Built. Two speed targets narrowly missed; no real online provider tried |
-| 2. Guidance | Pointer, circles, notes | Built |
-| 3. Voice | Speech, corrections, early start | Built, tested with recorded speech |
-| 4. Live view | Capture and pictures | Single pictures only |
+| 0. Proof | Command-line loop, 30 real tasks | Done: 30 of 30, median first action 377 to 414 ms |
+| 1. Typed app | Bar, steps, confirm, stop, pause, connecting providers | Done on the test Mac. No real online provider tried |
+| 2. Guidance | Pointer, circles, notes | Done |
+| 3. Voice | Speech, corrections, early start | Done, tested with recorded speech |
+| 4. Live view | Capture and pictures | Done for "tell me when"; the planner itself gets single pictures |
 | 5. Release | Signing, notarization, downloads, results | Runs on this Mac. `scripts/release.sh` needs an Apple Developer ID and has not been tried |
 
 ## 15. Tests
@@ -411,11 +417,12 @@ The memory limits are estimates; only the 128 GB Mac was tested. The decision mo
 | Suite | What it checks |
 |---|---|
 | `cargo test` | Parser, router, safety rules, formats, stores |
-| `tests/e2e.py` | 36 cases with a real planner in the test app: safety, hidden instructions, stop, pause, undo, corrections |
+| `tests/e2e.py` | 43 cases with a real planner in the test app: safety, hidden instructions, stop, pause, undo, corrections, replay, waiting, a crashed decision model |
 | `tests/providers.py` | Recorded replies per format, rejected key, reached limit, lost connection, nothing sent before you submit |
 | `tests/ui.py` | The built app: bar, confirmations, setup, settings, recorded speech |
 | `bench/run.py` | 30 tasks in real apps |
 | `bench/speed.py` | Time per path |
+| `bench/when.py` | When the decision model says that something has happened |
 
 Mail, Notes, Calendar and Electron apps are not covered, because testing there would touch personal data.
 
@@ -428,6 +435,5 @@ Mail, Notes, Calendar and Electron apps are not covered, because testing there w
 ## 17. Not built
 
 - Plan sign-in for ChatGPT and GitHub Copilot. Each provider has to approve OpenDive first.
-- Replay of finished plans, live capture, and "tell me when" requests.
+- Requests that act once something has happened ("when the export is done, close the window"). A new request also ends a "tell me when".
 - Bedrock, Vertex and Azure.
-- An automatic check that speed has not dropped.
