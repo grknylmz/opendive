@@ -1,0 +1,22 @@
+[package]
+name = "opendive-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "OpenDive's request loop: reads windows, plans, acts and asks before risky steps"
+
+[dependencies]
+opendive-hands = { path = "hands" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "stream", "json", "gzip"] }
+futures-util = "0.3"
+keyring = { version = "3", features = ["apple-native"] }
+sha2 = "0.10"
+regex = "1"
+libc = "0.2"
+security-framework = "3"
+
+[dev-dependencies]
+tempfile = "3"
