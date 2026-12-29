@@ -126,6 +126,11 @@ pub fn owns_permissions() -> bool {
     responsible_pid() == Some(std::process::id() as i32)
 }
 
+/// Seconds since the user last pressed a key.
+pub fn idle_keyboard_secs() -> f64 {
+    input::idle_keyboard_secs()
+}
+
 pub fn permissions() -> Value {
     json!({
         "accessibility": ax::trusted(),

@@ -199,6 +199,9 @@ struct CatalogItem: Identifiable, Equatable {
             case "done":
                 note = parts.joined(separator: ", ")
                 finish(.done, answers.isEmpty ? text : "")
+            case "unsure":
+                note = parts.joined(separator: ", ")
+                finish(.failed, text)
             case "question":
                 asksUser = true; note = ""
                 finish(.done, text)

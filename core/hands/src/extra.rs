@@ -13,6 +13,7 @@ use objc2_foundation::{NSArray, NSData, NSString};
 use serde_json::{json, Map, Value};
 
 use crate::apps;
+use crate::ax::El;
 
 use crate::engine::{Engine, Session, StepResult};
 use crate::ffi::*;
@@ -278,8 +279,11 @@ impl Engine {
         self.lease = Some(Lease { until: Instant::now() + Duration::from_secs_f64(secs) });
         self.out.event("activity", json!({ "chat": self.chat, "state": "lease", "app": t.name, "reason": reason, "lease_ms": (secs * 1000.0) as u64 }));
         // Front: the app, all its windows, and the window the steps act on.
+        // Activation may put another window of the app first: the steps are meant for this one.
+        let used = self.current_window(sess).ok();
         apps::activate_all(t.pid);
-        if let Ok(w) = self.current_window(sess) {
+        if let Some(w) = &used {
+            let _ = w.set_bool("AXMain", true);
             let _ = w.perform("AXRaise");
         }
         let t0 = Instant::now();
@@ -293,6 +297,13 @@ impl Engine {
             return Err(format!("{} could not be brought to the front, so the takeover did not start (no real input was sent)", t.name));
         }
         std::thread::sleep(Duration::from_millis(120));
+        if let Some(w) = &used {
+            if El::app(t.pid).element("AXFocusedWindow").is_some_and(|f| f != *w && f.role().as_deref() == Some("AXWindow")) {
+                let _ = w.set_bool("AXMain", true);
+                let _ = w.perform("AXRaise");
+                std::thread::sleep(Duration::from_millis(80));
+            }
+        }
         // Real input from now on is the user's: start counting after our own activation.
         abort.store(false, Ordering::SeqCst);
         for c in [&seen.moves, &seen.clicks, &seen.keys, &seen.scrolls] {

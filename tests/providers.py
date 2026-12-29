@@ -15,7 +15,7 @@ def reply_for(text):
     """What a sensible model would write."""
     if "Quarterly review" in text:
         return 'select e12 "Bar"\nselect e15 "Bottom"\nclick e7\ndone\n'
-    m = re.findall(r'button "Increment" (e\d+)', text)
+    m = re.findall(r'(e\d+) button "Increment"', text)
     if "Already done" in text:
         return "done Counted\n"
     return f"click {m[-1]}\ndone Counted\n" if m else "fail no button\n"

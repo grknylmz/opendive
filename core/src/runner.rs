@@ -12,7 +12,7 @@ use crate::core::Ctx;
 use crate::formats::{self, Endpoint, Event, Msg, Usage};
 use crate::gate::{self, Verdict};
 use crate::plan::{self, Action, Lines, Step};
-use crate::router::{self, Match, Reflex, Route, Verb};
+use crate::router::{self, Match, Mode, Reflex, Route, Verb};
 use crate::view::{clip, View};
 
 pub const SESSION: &str = "main";
@@ -43,6 +43,8 @@ pub struct Handle {
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
     Done(String),
+    /// The steps ran, but nothing shows that they worked.
+    Unsure(String),
     /// The model needs an answer first.
     Question(String),
     Declined(String),
@@ -71,6 +73,8 @@ pub struct Run {
     pub ctx: Arc<Ctx>,
     pub h: Handle,
     pub rx: mpsc::Receiver<In>,
+    /// Plan events that arrived while waiting for the user.
+    held: VecDeque<In>,
     pub started: Instant,
     view: View,
     tainted: bool,
@@ -85,6 +89,18 @@ pub struct Run {
     ran: Option<(Step, String, bool)>,
     repeats: u32,
     want_pixels: bool,
+    /// Clicks, keys and menu commands since the window was last read, and the step number of the
+    /// last check of a result.
+    predicted: u32,
+    checked: u32,
+    checked_text: String,
+    fruitless: bool,
+    /// What the user approved in this request, with what it was approved for.
+    approved: Vec<(String, Vec<(String, String)>)>,
+    approved_last: bool,
+    /// The app in front before OpenDive needed that place.
+    was_front: Option<i32>,
+    changed_app: bool,
     step_no: u32,
     done: Vec<String>,
     undo: Vec<Undo>,
@@ -112,7 +128,7 @@ enum Did {
 
 impl Run {
     pub fn new(ctx: Arc<Ctx>, h: Handle, rx: mpsc::Receiver<In>) -> Run {
-        Run { ctx, h, rx, started: Instant::now(), view: View::default(), tainted: false, moved: false, stale: false, changed: false, doubted: false, ran: None, repeats: 0, want_pixels: false, step_no: 0, done: vec![], undo: vec![], undoable: true, usage: Usage::default(), cost: None, first_action: None }
+        Run { ctx, h, rx, held: VecDeque::new(), started: Instant::now(), view: View::default(), tainted: false, moved: false, stale: false, changed: false, doubted: false, ran: None, repeats: 0, want_pixels: false, predicted: 0, checked: 0, checked_text: String::new(), fruitless: false, approved: vec![], approved_last: false, was_front: None, changed_app: false, step_no: 0, done: vec![], undo: vec![], undoable: true, usage: Usage::default(), cost: None, first_action: None }
     }
 
     fn state(&self, s: &str) {
@@ -125,9 +141,11 @@ impl Run {
 
     pub fn go(mut self) {
         let out = self.drive();
+        self.go_back();
         let ms = self.started.elapsed().as_millis() as u64;
         let (kind, text) = match &out {
             Outcome::Done(s) => ("done", s.clone()),
+            Outcome::Unsure(s) => ("unsure", s.clone()),
             Outcome::Question(s) => ("question", s.clone()),
             Outcome::Declined(s) => ("declined", s.clone()),
             Outcome::Failed(s) => ("failed", s.clone()),
@@ -168,7 +186,10 @@ impl Run {
                 return o;
             }
         }
-        self.planned(matches!(route, Route::Plan { guide: true }))
+        self.planned(match route {
+            Route::Plan(m) => m,
+            _ => Mode::Act,
+        })
     }
 
     // ---------- looking ----------
@@ -179,6 +200,7 @@ impl Run {
         self.h.pid.store(self.view.pid, Ordering::SeqCst);
         self.moved = false;
         self.stale = false;
+        self.predicted = 0;
         Ok(())
     }
 
@@ -188,6 +210,7 @@ impl Run {
         self.h.pid.store(self.view.pid, Ordering::SeqCst);
         self.moved = false;
         self.stale = false;
+        self.predicted = 0;
         Ok(())
     }
 
@@ -205,7 +228,7 @@ impl Run {
                 n.len() > 1 && !known.contains(&n)
             })
             .take(60)
-            .map(|(t, r)| format!("text \"{}\" {r}", clip(&t.replace('"', "'"), 100)))
+            .map(|(t, r)| format!("{r} text \"{}\"", clip(&t.replace('"', "'"), 100)))
             .collect();
     }
 
@@ -316,7 +339,7 @@ impl Run {
 
     // ---------- the planned path ----------
 
-    fn planned(&mut self, guide: bool) -> Outcome {
+    fn planned(&mut self, mode: Mode) -> Outcome {
         let ep = match self.ctx.planner(|s| self.state(s)) {
             Ok(e) => e,
             Err(e) => return Outcome::Failed(e),
@@ -326,7 +349,7 @@ impl Run {
         }
         self.check_taint();
         let past = self.ctx.past.lock().unwrap().clone();
-        let mut msgs = vec![Msg::user(first_message(&self.view, &self.h.text, guide, &past))];
+        let mut msgs = vec![Msg::user(first_message(&self.view, &self.h.text, mode, &past))];
         let mut closely = false;
         let mut stuck = 0;
         for turn in 1..=MAX_TURNS {
@@ -338,7 +361,7 @@ impl Run {
                 msgs.last_mut().unwrap().image = self.picture(&ep);
             }
             let mut wrote = String::new();
-            match self.turn(&ep, turn, &msgs, guide, &mut wrote) {
+            match self.turn(&ep, turn, &msgs, mode, &mut wrote) {
                 Turn::Finished(o) => return o,
                 Turn::Again { problem, progress, closely: c } => {
                     if self.cancelled() {
@@ -372,6 +395,11 @@ impl Run {
                         m.push_str(&format!("Already done, do not repeat: {}\n", clip(&self.done.join("; "), 900)));
                     }
                     m.push_str(&self.view.prompt_since(&old));
+                    // Asked to check, and nothing is different: say so plainly.
+                    self.fruitless = self.checked == self.step_no && self.step_no > 0 && self.view.window == old.window && self.view.text == self.checked_text;
+                    if self.fruitless {
+                        m.push_str(" So those steps had no visible effect: something may have to be selected or opened first.");
+                    }
                     m.push_str(&format!("\n\nThe request was: {}\nWrite the steps that are still missing, or done if none are.", self.h.text));
                     msgs.push(Msg::assistant(if wrote.is_empty() { "look".into() } else { wrote }));
                     msgs.push(Msg::user(m));
@@ -395,7 +423,7 @@ impl Run {
     }
 
     /// Streams one plan and runs its steps while it is still being written.
-    fn turn(&mut self, ep: &Endpoint, no: u32, msgs: &[Msg], guide: bool, wrote: &mut String) -> Turn {
+    fn turn(&mut self, ep: &Endpoint, no: u32, msgs: &[Msg], mode: Mode, wrote: &mut String) -> Turn {
         self.state("planning");
         let mut retried = false;
         'request: loop {
@@ -444,39 +472,54 @@ impl Run {
                     if self.ctx.debug {
                         self.ctx.emit(json!({ "event": "debug", "id": self.h.id, "turn": no, "line": line }));
                     }
-                    let step = match plan::parse(&line) {
-                        Ok(None) => continue,
-                        Ok(Some(s)) => s,
+                    let steps = match plan::parse(&line) {
+                        Ok(s) => s,
                         Err(e) => return Turn::Again { problem: Some(e), progress, closely: false },
                     };
                     wrote.push_str(&line);
                     wrote.push('\n');
-                    if guide && step.changes() {
-                        return Turn::Again { problem: Some("the user only wants to be shown or told; use point, circle, note or say".into()), progress, closely: false };
-                    }
-                    match self.exec(&step, false) {
-                        Did::Ok if matches!(step.action, Action::Say(_) | Action::Note(_) | Action::Point(_) | Action::Circle(_)) => told = true,
-                        Did::Ok => progress = true,
-                        // Looking alone is no progress, or a confused model would look forever.
-                        Did::Look => return Turn::Again { problem: None, progress, closely: std::mem::take(&mut self.want_pixels) || matches!(step.action, Action::Look { closely: true }) },
-                        Did::Replan(p) => return Turn::Again { problem: Some(p), progress, closely: false },
-                        // Giving up, or claiming to be done, without having done anything: look once
-                        // more, closely, before believing it.
-                        Did::End(o) if self.step_no == 0 && !told && !self.doubted && !matches!(o, Outcome::Stopped | Outcome::Declined(_)) => {
-                            self.doubted = true;
-                            return Turn::Again { problem: Some("nothing has been done yet. Here is the window again, with the text drawn as pixels. Write done only if it already shows exactly what was asked for; if something asked for is nowhere, write fail".into()), progress, closely: true };
+                    for step in steps {
+                        if self.cancelled() {
+                            return Turn::Finished(Outcome::Stopped);
                         }
-                        Did::End(o) => {
-                            // An online provider reports what the request used right after the last line.
-                            let until = Instant::now() + Duration::from_millis(400);
-                            while !ep.local && !ended && matches!(o, Outcome::Done(_)) {
-                                match self.rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                                    Ok(In::Plan(n, Event::Usage(u))) if n == no => self.count(ep, u),
-                                    Ok(In::Plan(n, Event::Text(_))) if n == no => {}
-                                    _ => break,
-                                }
+                        if mode != Mode::Act && step.changes() && !(mode == Mode::Answer && self.navigates(&step)) {
+                            let how = if mode == Mode::Show { "the user only wants to be shown; use point, circle, note or say" } else { "the user asked a question; you may open pages, tabs and list items to find the answer, but change nothing. Answer with say" };
+                            return Turn::Again { problem: Some(how.into()), progress, closely: false };
+                        }
+                        match self.exec(&step, false) {
+                            Did::Ok if matches!(step.action, Action::Say(_) | Action::Note(_) | Action::Point(_) | Action::Circle(_)) => told = true,
+                            Did::Ok => progress = true,
+                            // Looking alone is no progress, or a confused model would look forever.
+                            Did::Look => return Turn::Again { problem: None, progress, closely: std::mem::take(&mut self.want_pixels) || matches!(step.action, Action::Look { closely: true }) },
+                            Did::Replan(p) => return Turn::Again { problem: Some(p), progress, closely: false },
+                            // Giving up, or claiming to be done, without having done anything: look once
+                            // more, closely, before believing it.
+                            Did::End(o) if self.step_no == 0 && !told && !self.doubted && !matches!(o, Outcome::Stopped | Outcome::Declined(_)) => {
+                                self.doubted = true;
+                                return Turn::Again { problem: Some("nothing has been done yet. Here is the window again, with the text drawn as pixels. Write the steps now. Only if it already shows exactly what was asked for, write done; only if something asked for is nowhere, write fail".into()), progress, closely: true };
                             }
-                            return Turn::Finished(o);
+                            // Values are read back as they are set. What clicks, keys and menus led to
+                            // was only predicted: look at it before calling it done.
+                            Did::End(Outcome::Done(_)) if self.moved => return Turn::Again { problem: None, progress: true, closely: false },
+                            Did::End(Outcome::Done(_)) if self.unseen() => {
+                                self.checked = self.step_no;
+                                self.checked_text = self.view.text.clone();
+                                return Turn::Again { problem: Some("check the result before writing done. If the window shows what was asked for, write done; otherwise write the missing steps".into()), progress: true, closely: false };
+                            }
+                            // It insists although nothing changed: report that instead of a success.
+                            Did::End(Outcome::Done(_)) if self.fruitless && self.checked == self.step_no => return Turn::Finished(Outcome::Unsure(format!("{}. The app shows no visible change", self.done.join(", ")))),
+                            Did::End(o) => {
+                                // An online provider reports what the request used right after the last line.
+                                let until = Instant::now() + Duration::from_millis(400);
+                                while !ep.local && !ended && matches!(o, Outcome::Done(_)) {
+                                    match self.held.pop_front().map(Ok).unwrap_or_else(|| self.rx.recv_timeout(until.saturating_duration_since(Instant::now()))) {
+                                        Ok(In::Plan(n, Event::Usage(u))) if n == no => self.count(ep, u),
+                                        Ok(In::Plan(n, Event::Text(_))) if n == no => {}
+                                        _ => break,
+                                    }
+                                }
+                                return Turn::Finished(o);
+                            }
                         }
                     }
                 }
@@ -487,7 +530,7 @@ impl Run {
                     // It stopped without saying it was done: let it see the result.
                     return Turn::Again { problem: None, progress, closely: false };
                 }
-                match self.rx.recv() {
+                match self.held.pop_front().map(Ok).unwrap_or_else(|| self.rx.recv()) {
                     Ok(In::Plan(n, e)) if n == no => match e {
                         Event::Text(s) => {
                             for l in lines.push(&s) {
@@ -518,6 +561,23 @@ impl Run {
         }
     }
 
+    /// Moving around without changing anything: pages, tabs, list items.
+    fn navigates(&self, step: &Step) -> bool {
+        let c = step.target.as_deref().and_then(|t| self.view.control(t));
+        matches!(step.action, Action::Click { right: false, .. }) && c.is_some_and(|c| matches!(c.role.as_str(), "row" | "cell" | "tab" | "link" | "disclosure" | "button" | "menu-button" | "radio"))
+    }
+
+    /// Whether something ran whose result nobody has looked at. A single click that visibly changed
+    /// the window needs no second look.
+    fn unseen(&mut self) -> bool {
+        // Something the user approved is final: looking for its effect only invites doing it twice.
+        if !self.stale || self.checked == self.step_no || self.predicted == 0 || self.approved_last {
+            return false;
+        }
+        let before = self.view.text.clone();
+        self.predicted > 1 || self.take_view().is_err() || self.view.text == before
+    }
+
     fn count(&mut self, ep: &Endpoint, u: Usage) {
         self.usage.input += u.input;
         self.usage.cached += u.cached;
@@ -543,6 +603,19 @@ impl Run {
 
     /// Checks, asks when needed, and runs one step. `named`: the user named this very control.
     fn exec(&mut self, step: &Step, named: bool) -> Did {
+        // A control given by name: exactly one may carry it.
+        if let Some(n) = step.target.as_deref().and_then(|t| t.strip_prefix('"')).map(|n| n.trim_end_matches('"').to_string()) {
+            if self.moved {
+                return Did::Look;
+            }
+            let want = opendive_hands::tree::norm_text(&n);
+            let hits: Vec<String> = self.view.controls.iter().filter(|c| c.role != "text" && c.role != "window" && (c.label == n || !want.is_empty() && opendive_hands::tree::norm_text(&c.label) == want)).map(|c| c.r#ref.clone()).collect();
+            return match hits.as_slice() {
+                [one] => self.exec(&Step { target: Some(one.clone()), ..step.clone() }, named),
+                [] => Did::Replan(format!("no control is named exactly \"{n}\"; use a reference")),
+                many => Did::Replan(format!("several controls are named \"{n}\": {}; use a reference", many.join(", "))),
+            };
+        }
         match &step.action {
             Action::Look { .. } => return Did::Look,
             Action::Done(s) => return Did::End(Outcome::Done(if s.is_empty() { self.done.last().map(|s| s.trim_start_matches("Say: ").to_string()).unwrap_or("Nothing was changed".into()) } else { s.clone() })),
@@ -584,9 +657,16 @@ impl Run {
         if step.changes() && !named && !self.stale && self.ran.as_ref().is_some_and(|(s, _, same)| s == step && *same) {
             self.repeats += 1;
             if self.repeats > 1 {
-                return Did::End(Outcome::Done(format!("{}. The app shows no visible change", self.done.join(", "))));
+                return Did::End(Outcome::Unsure(format!("{}. The app shows no visible change", self.done.join(", "))));
             }
             return Did::Replan("that step already ran and is not repeated. If the request is complete, write done".into());
+        }
+        if let (Action::Set(new), Some(c)) = (&step.action, step.target.as_deref().and_then(|t| self.view.control(t))) {
+            let old = c.value.as_deref().unwrap_or("");
+            let all = ["replace", "whole", "all ", "entire", "everything", "clear", "empty"].iter().any(|w| self.h.text.to_lowercase().contains(w));
+            if old.chars().count() > opendive_hands::tree::SHOWN && !all && !new.contains(old) {
+                return Did::Replan("only the beginning of this text is shown, so replacing it would lose the rest. Add text with type, or say that it is too long".into());
+            }
         }
         if self.step_no >= MAX_STEPS {
             return Did::End(Outcome::Failed("This needs more steps than OpenDive takes on at once".into()));
@@ -599,6 +679,7 @@ impl Run {
         let n = self.step_no;
         let label = describe(step, &self.view);
         let named = named || self.view.label(step.target.as_deref().unwrap_or("")).is_some_and(|l| names(&self.h.text, &l));
+        self.approved_last = false;
         if let Some(d) = self.pass_gate(step, n, &label, named) {
             return d;
         }
@@ -618,30 +699,63 @@ impl Run {
         }
         let cmd = step.to_hands(target.as_ref().map(|c| c.identity.as_str()));
         if !s.background && step.changes() {
-            let _ = self.ctx.hands.one(SESSION, json!({ "do": "front" }));
+            let _ = self.come_to_front();
         }
-        // Some things only work in front: pixels, and commands an app sends to its active document.
-        // That is decided before acting, so no step ever runs twice.
-        let in_front = opendive_hands::apps::frontmost_pid() == Some(self.h.pid.load(Ordering::SeqCst));
-        let pixels = matches!(step.action, Action::Click { .. }) && target.is_none();
+        // Some things only work in front: the keyboard, commands for the active document, and (with
+        // the real mouse) pixels. That is decided before acting, so no step ever runs twice.
+        if needs_front(&step.action) || step.target.is_none() && matches!(step.action, Action::Type(_)) {
+            if let Err(e) = self.come_to_front() {
+                self.step_event(n, &label, "failed", None);
+                return Did::Replan(e);
+            }
+        }
         let real = json!({ "do": "takeover", "seconds": 5, "reason": "this only works in front", "steps": [cmd] });
-        let mut r = if pixels || !in_front && needs_front(&step.action) { self.ctx.hands.one(SESSION, real.clone()) } else { self.ctx.hands.one(SESSION, cmd) };
+        let pixels = matches!(step.action, Action::Click { .. }) && target.is_none();
+        let mut r = self.ctx.hands.one(SESSION, if pixels { real.clone() } else { cmd });
         if r.as_ref().is_err_and(|e| e.contains("needs the real mouse")) && !self.cancelled() {
             r = self.ctx.hands.one(SESSION, real);
         }
+        // Safari's pages ignore text set from behind: then type it like a person would.
+        if let (Ok(v), Action::Set(t) | Action::Type(t) | Action::TypeFirst(t), Some(c)) = (&r, &step.action, &target) {
+            if v["rejected"] == json!(true) || matches!(step.action, Action::Type(_)) && self.view.web && v["value"].as_str().is_some_and(|now| !now.contains(clip(t.lines().next().unwrap_or(""), 60).trim_end_matches('…'))) {
+                let mut s = vec![json!({ "do": "click", "ref": c.r#ref, "via": "input" })];
+                if matches!(step.action, Action::Set(_)) {
+                    s.push(json!({ "do": "key", "keys": "cmd+a" }));
+                }
+                s.push(json!({ "do": "type", "ref": c.r#ref, "text": t, "keys": true }));
+                r = self.ctx.hands.one(SESSION, json!({ "do": "takeover", "seconds": 10, "reason": "this field only takes real typing", "steps": s }));
+                if r.is_ok() {
+                    let now = self.ctx.hands.one(SESSION, json!({ "do": "read", "ref": c.r#ref })).ok().and_then(|v| v["value"].as_str().map(String::from)).unwrap_or_default();
+                    if !c.secure && !opendive_hands::tree::norm_text(&now).contains(&opendive_hands::tree::norm_text(t)) {
+                        r = Err("the field did not take the text".into());
+                    }
+                }
+            }
+        }
+        // Some search fields only search when Return is pressed.
+        if r.as_ref().is_ok_and(|v| v["confirmed"] == json!(false)) && self.come_to_front().is_ok() {
+            let _ = self.ctx.hands.call(SESSION, json!([{ "do": "focus", "ref": step.target }, { "do": "key", "keys": "enter" }]));
+        }
         self.acted();
+        if self.ctx.debug {
+            self.ctx.emit(json!({ "event": "debug", "id": self.h.id, "line": format!("    {label} = {}", clip(&format!("{r:?}"), 300)) }));
+        }
         match r {
             Ok(v) => {
                 self.remember(step, target.as_ref());
                 self.stale = true;
                 self.changed |= step.changes();
+                if matches!(step.action, Action::Click { .. } | Action::Key(_) | Action::Menu(_) | Action::Drag(_)) || target.as_ref().is_some_and(|c| c.role == "search-field") || step.target.is_none() && matches!(step.action, Action::Type(_)) {
+                    self.predicted += 1;
+                }
                 if step.changes() {
                     self.ran = Some((step.clone(), self.view.text.clone(), false));
                 }
                 self.step_event(n, &label, "done", None);
-                self.done.push(label);
+                self.done.push(if self.approved_last { format!("{label} (approved by the user, final)") } else { label });
                 if matches!(step.action, Action::Use(_) | Action::Open { .. } | Action::Window(_)) {
                     self.moved = true;
+                    self.changed_app |= !matches!(step.action, Action::Window(_));
                     if let Some(p) = v["pid"].as_i64() {
                         self.h.pid.store(p as i32, Ordering::SeqCst);
                     }
@@ -668,16 +782,27 @@ impl Run {
         }
     }
 
+    /// The user's next answer. The plan goes on arriving meanwhile and is kept for later.
+    fn answer(&mut self) -> In {
+        loop {
+            match self.rx.recv() {
+                Ok(p @ In::Plan(..)) => self.held.push_back(p),
+                Ok(a) => return a,
+                Err(_) => return In::Stop,
+            }
+        }
+    }
+
     fn wait_paused(&mut self) -> Did {
         self.state("paused");
         loop {
-            match self.rx.recv() {
-                Ok(In::Continue) => {
+            match self.answer() {
+                In::Continue => {
                     self.h.paused.store(false, Ordering::SeqCst);
                     self.moved = true;
                     return Did::Replan("the user worked in the app in the meantime; go on from the window as it is now".into());
                 }
-                Ok(In::Stop) | Err(_) => return Did::End(Outcome::Stopped),
+                In::Stop => return Did::End(Outcome::Stopped),
                 _ => {}
             }
         }
@@ -688,8 +813,11 @@ impl Run {
         for _ in 0..4 {
             let verdict = match gate::judge(step, &self.view, self.tainted, named) {
                 Verdict::Unknown { what } => {
-                    let state = json!({ "app": self.view.app, "window": self.view.title, "button": what, "dialog": clip(&self.view.dialog, 400), "request": self.h.text });
-                    match self.ctx.decide(state, "What does pressing button do?", &[("safe", "looks at, opens, changes or creates something that can be undone"), ("ask", "sends, publishes, pays, deletes, installs, runs or grants something, or it is unclear")], 1500) {
+                    let mut state = json!({ "app": self.view.app, "window": self.view.title, "button": what });
+                    if !self.view.dialog.is_empty() {
+                        state["dialog"] = json!(clip(&self.view.dialog, 400));
+                    }
+                    match self.ctx.decide(state, "Could pressing this button send data to someone, cost money, sign or agree to something, or permanently delete something?", &[("safe", "no"), ("ask", "yes")], 1500) {
                         Some((c, p)) if c == "safe" && p >= 0.8 => Verdict::Run,
                         _ => Verdict::Confirm { title: format!("Press “{what}”?"), action: "Press".into(), details: vec![("App".into(), format!("{}, {}", self.view.app, self.view.title))] },
                     }
@@ -702,13 +830,13 @@ impl Run {
                     self.ctx.emit(json!({ "event": "handover", "id": self.h.id, "text": format!("Type your password in {}, then choose Continue", self.view.app) }));
                     self.state("handover");
                     loop {
-                        match self.rx.recv() {
-                            Ok(In::Continue) => {
+                        match self.answer() {
+                            In::Continue => {
                                 self.h.paused.store(false, Ordering::SeqCst);
                                 self.moved = true;
                                 return Some(Did::Replan("the user filled in the password; go on with the rest".into()));
                             }
-                            Ok(In::Stop) | Err(_) => return Some(Did::End(Outcome::Stopped)),
+                            In::Stop => return Some(Did::End(Outcome::Stopped)),
                             _ => {}
                         }
                     }
@@ -725,6 +853,9 @@ impl Run {
                         return Some(Did::Replan(format!("{label}: the control changed")));
                     }
                 }
+                Verdict::Confirm { details, .. } if self.approved.iter().any(|(l, d)| l == label && *d == details) => {
+                    return Some(Did::End(Outcome::Unsure(format!("“{label}” already ran once and is not repeated. Please check in {}", self.view.app))));
+                }
                 Verdict::Confirm { title, action, details } => {
                     let frame = step.target.as_deref().and_then(|t| self.view.control(t)).map(|c| c.frame);
                     let key = self.ctx.next_id();
@@ -732,14 +863,14 @@ impl Run {
                         "details": details.iter().map(|(a, b)| json!([a, b])).collect::<Vec<_>>() }));
                     self.state("confirming");
                     loop {
-                        match self.rx.recv() {
+                        match self.answer() {
                             // Only an answer to this very question counts.
-                            Ok(In::Approve(k)) if k == key => break,
-                            Ok(In::Decline) => {
+                            In::Approve(k) if k == key => break,
+                            In::Decline => {
                                 self.step_event(n, label, "declined", None);
                                 return Some(Did::End(Outcome::Declined(format!("Not done: {label}"))));
                             }
-                            Ok(In::Stop) | Err(_) => return Some(Did::End(Outcome::Stopped)),
+                            In::Stop => return Some(Did::End(Outcome::Stopped)),
                             _ => {}
                         }
                     }
@@ -758,6 +889,8 @@ impl Run {
                     }
                     let now = step.target.as_deref().and_then(|t| self.view.control(t)).map(|c| c.identity.clone());
                     if now == ident && self.view.dialog == old.dialog && self.view.filled() == old.filled() && self.view.window == old.window {
+                        self.approved.push((label.to_string(), details));
+                        self.approved_last = true;
                         return None;
                     }
                 }
@@ -767,10 +900,48 @@ impl Run {
     }
 
     /// Records how to put a control back.
+    fn come_to_front(&mut self) -> Result<(), String> {
+        let pid = self.h.pid.load(Ordering::SeqCst);
+        let now = opendive_hands::apps::frontmost_pid();
+        if now == Some(pid) {
+            return Ok(());
+        }
+        // Not in the middle of a word the user is typing somewhere else.
+        let t = Instant::now();
+        while opendive_hands::idle_keyboard_secs() < 0.8 && t.elapsed() < Duration::from_secs(3) && !self.cancelled() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        self.was_front = self.was_front.or(now);
+        self.ctx.hands.one(SESSION, json!({ "do": "front" }))?;
+        let t = Instant::now();
+        while opendive_hands::apps::frontmost_pid() != Some(pid) {
+            if t.elapsed() > Duration::from_millis(1500) {
+                return Err(format!("{} could not be brought to the front", self.view.app));
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        std::thread::sleep(Duration::from_millis(80));
+        Ok(())
+    }
+
+    /// Afterwards the user is back in the app they were in, unless they moved on themselves or
+    /// asked to see this one.
+    fn go_back(&mut self) {
+        let asked = ["open", "show", "switch", "go to", "bring"].iter().any(|w| router::clean(&self.h.text).to_lowercase().starts_with(w));
+        let pid = self.h.pid.load(Ordering::SeqCst);
+        if asked && self.changed_app {
+            let _ = self.ctx.hands.one(SESSION, json!({ "do": "front" }));
+        } else if let Some(p) = self.was_front.filter(|p| *p != pid) {
+            if opendive_hands::apps::frontmost_pid() == Some(pid) && !self.h.paused.load(Ordering::SeqCst) {
+                opendive_hands::apps::activate(p);
+            }
+        }
+    }
+
     fn remember(&mut self, step: &Step, c: Option<&crate::view::Control>) {
         let old = c.and_then(|c| match (&step.action, c.checked, &c.value) {
             (Action::Set(_) | Action::Click { count: 1, right: false }, Some(b), _) if c.role != "radio" => Some(json!(b)),
-            (Action::Set(_) | Action::Type(_) | Action::Select(_), None, v) if matches!(c.role.as_str(), "text-field" | "text-area" | "search-field" | "combo-box" | "popup" | "slider" | "stepper") => Some(json!(v.clone().unwrap_or_default())),
+            (Action::Set(_) | Action::Type(_) | Action::TypeFirst(_) | Action::Select(_), None, v) if matches!(c.role.as_str(), "text-field" | "text-area" | "search-field" | "combo-box" | "popup" | "slider" | "stepper") => Some(json!(v.clone().unwrap_or_default())),
             _ => None,
         });
         match (old, c) {
@@ -788,19 +959,17 @@ impl Run {
 /// The part of the first message known before the request. It ends in a word so that whatever
 /// follows does not change how its end is tokenized: a local model keeps all of it.
 pub fn window_part(view: &View) -> String {
-    format!("Window:\n{}\nEnd of window", view.prompt())
+    let notes = crate::notes::for_app(&view.bundle).map(|n| format!("{n}\n")).unwrap_or_default();
+    format!("{notes}Window:\n{}\nEnd of window", view.prompt())
 }
 
-/// Shortcuts and menu commands that go to the active document. New, Open, Settings and the like
-/// belong to the app and work from behind; copying and pasting text goes through Accessibility.
+/// The keyboard belongs to the app in front, and menu commands to its active document. Only New,
+/// Open, Settings and the like belong to the app and work from behind; selecting, copying and
+/// pasting text goes through Accessibility.
 fn needs_front(a: &Action) -> bool {
-    let app_level = |w: &str| ["new", "open", "settings", "preferences", "about", "quit", "hide"].iter().any(|x| w.to_lowercase().starts_with(x));
     match a {
-        Action::Key(k) => {
-            let last = k.rsplit('+').next().unwrap_or("");
-            k.contains('+') && !(k.starts_with("cmd+") && matches!(last, "a" | "c" | "x" | "v" | "n" | "o" | "," | "q" | "h") && k.matches('+').count() == 1)
-        }
-        Action::Menu(p) => !p.last().is_some_and(|l| app_level(l)),
+        Action::Key(k) => !matches!(k.as_str(), "cmd+a" | "cmd+c" | "cmd+x" | "cmd+v"),
+        Action::Menu(p) => !p.last().is_some_and(|l| ["new window", "settings", "preferences", "about", "quit", "hide"].iter().any(|x| l.to_lowercase().starts_with(x))),
         _ => false,
     }
 }
@@ -808,17 +977,21 @@ fn needs_front(a: &Action) -> bool {
 /// Whether the request itself names this control.
 fn names(request: &str, label: &str) -> bool {
     let (r, l) = (opendive_hands::tree::norm_text(request), opendive_hands::tree::norm_text(label));
-    !l.is_empty() && format!(" {r} ").contains(&format!(" {l} "))
+    // "Get a quote" names the button "Get quote".
+    let r: Vec<&str> = r.split(' ').filter(|w| !matches!(*w, "a" | "an" | "the" | "my" | "your" | "this" | "that" | "its")).collect();
+    !l.is_empty() && format!(" {} ", r.join(" ")).contains(&format!(" {l} "))
 }
 
-pub fn first_message(view: &View, request: &str, guide: bool, past: &Past) -> String {
+pub fn first_message(view: &View, request: &str, mode: Mode, past: &Past) -> String {
     let mut s = window_part(view);
     s.push('\n');
     if past.at.is_some_and(|t| t.elapsed() < Duration::from_secs(600)) && !past.request.is_empty() {
         s.push_str(&format!("\nThe user's previous request was: {}\nDone for it: {}\nIt ended with {}\n", past.request, if past.steps.is_empty() { "nothing".into() } else { clip(&past.steps.join("; "), 600) }, clip(&past.result, 200)));
     }
-    if guide {
-        s.push_str("\nThe user wants to be shown or told. Do not change anything: use point, circle, note or say.\n");
+    match mode {
+        Mode::Act => {}
+        Mode::Show => s.push_str("\nThe user wants to be shown. Do not change anything: use point, circle, note or say.\n"),
+        Mode::Answer => s.push_str("\nThe user asks a question. If the answer is in the window, say it. If not, open the page, tab or list item where it is, then look. Change nothing else.\n"),
     }
     s.push_str(&format!("\nRequest: {request}"));
     s
@@ -830,7 +1003,7 @@ fn name_of(step: &Step, view: &View) -> String {
         let l = if c.label.is_empty() && c.role == "row" { c.identity.trim_start_matches("row ").to_string() } else { c.label.clone() };
         return if l.is_empty() { format!("the {}", c.role.replace('-', " ")) } else { clip(&l, 50) };
     }
-    view.pixels.iter().find(|p| p.ends_with(&format!(" {r}"))).and_then(|p| p.split('"').nth(1)).unwrap_or(r).to_string()
+    view.label(r).unwrap_or_else(|| r.to_string())
 }
 
 /// A step in words, for the bar and the log. Typed text is shown to the user, never logged.
@@ -846,7 +1019,7 @@ pub fn describe(step: &Step, view: &View) -> String {
         Action::Set(t) if matches!(t.as_str(), "on" | "off") => format!("Turn {n} {t}"),
         Action::Set(t) => format!("Set {n} to “{}”", clip(t, 40)),
         Action::Type(t) if n.is_empty() => format!("Type “{}”", clip(t, 40)),
-        Action::Type(t) => format!("Type “{}” in {n}", clip(t, 40)),
+        Action::Type(t) | Action::TypeFirst(t) => format!("Type “{}” in {n}", clip(t, 40)),
         Action::Select(o) => format!("Choose {} in {n}", clip(o, 40)),
         Action::Key(k) => format!("Press {}", pretty_key(k)),
         Action::Menu(p) => format!("Choose {}", p.join(" > ")),
@@ -896,11 +1069,11 @@ mod tests {
 
     #[test]
     fn document_commands_need_the_app_in_front() {
-        let f = |s: &str| needs_front(&plan::parse(s).unwrap().unwrap().action);
-        for s in ["key cmd+s", "key cmd+shift+z", "key cmd+b", "menu File > Save", "menu Edit > Undo", "key ctrl+tab"] {
+        let f = |s: &str| needs_front(&plan::parse(s).unwrap()[0].action);
+        for s in ["key cmd+s", "key cmd+shift+z", "key cmd+b", "key enter", "menu File > New Folder", "menu File > Save", "menu Edit > Undo", "key ctrl+tab"] {
             assert!(f(s), "{s}");
         }
-        for s in ["key enter", "key cmd+c", "key cmd+n", "menu File > New Window", "menu App > Settings…", "click e1"] {
+        for s in ["key cmd+c", "key cmd+a", "menu File > New Window", "menu App > Settings…", "click e1"] {
             assert!(!f(s), "{s}");
         }
     }
@@ -909,13 +1082,14 @@ mod tests {
     fn a_request_names_a_control_by_whole_words() {
         assert!(names("Press Ping twice in the inspector", "Ping"));
         assert!(!names("Go shopping", "Ping"));
+        assert!(names("Get a quote and tell me", "Get quote"));
         assert!(!names("anything", ""));
     }
 
     #[test]
     fn steps_read_like_a_person_wrote_them() {
-        let v = View { controls: vec![Control { r#ref: "e1".into(), role: "popup".into(), label: "Chart type".into(), ..Default::default() }], pixels: vec!["text \"PRESS-HERE\" o3".into()], ..Default::default() };
-        let d = |s: &str| describe(&plan::parse(s).unwrap().unwrap(), &v);
+        let v = View { controls: vec![Control { r#ref: "e1".into(), role: "popup".into(), label: "Chart type".into(), ..Default::default() }], pixels: vec!["o3 text \"PRESS-HERE\"".into()], ..Default::default() };
+        let d = |s: &str| describe(&plan::parse(s).unwrap()[0], &v);
         assert_eq!(d("select e1 \"Bar\""), "Choose Bar in Chart type");
         assert_eq!(d("key cmd+shift+s"), "Press ⌘⇧S");
         assert_eq!(d("click o3"), "Click PRESS-HERE");

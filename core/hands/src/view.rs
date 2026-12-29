@@ -12,6 +12,7 @@ use crate::engine::{Engine, Session, StepResult};
 use crate::tree::{self, Node, RenderOpts, WalkOpts};
 
 static LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^(\S+)(?: "([^"]*)")? (e\d+)(.*)$"#).unwrap());
+static VALUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#" value="(?:[^"\\]|\\.)*""#).unwrap());
 static IDENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#" id=\S+"#).unwrap());
 
 /// Containers and decoration that say nothing without a name.
@@ -76,6 +77,12 @@ impl Engine {
                 i = n.parent?;
             }
         };
+        let mut by_label: HashMap<String, u32> = HashMap::new();
+        for l in &r.lines {
+            if let Some(c) = LINE.captures(l.trim()).and_then(|c| c.get(2)).filter(|m| m.as_str().chars().count() == 1) {
+                *by_label.entry(c.as_str().to_string()).or_default() += 1;
+            }
+        }
         let mut controls = Vec::new();
         // (order, priority, text)
         let mut lines: Vec<(u8, String)> = Vec::new();
@@ -85,6 +92,8 @@ impl Engine {
             let Some(c) = LINE.captures(raw.trim()) else { continue };
             let (role, label, rf) = (c[1].to_string(), c.get(2).map(|m| m.as_str().to_string()).unwrap_or_default(), c[3].to_string());
             let rest = IDENT.replace_all(&c[4], "").to_string();
+            // Only fields have values worth reading; links and headings carry empty or technical ones.
+            let rest = if matches!(role.as_str(), "link" | "heading" | "group" | "web-area" | "button" | "image" | "tab" | "row") { VALUE.replace(&rest, "").to_string() } else { rest };
             let Some(&i) = by_ref.get(&rf) else { continue };
             let n = &walk.nodes[i];
             web |= role == "web-area";
@@ -109,11 +118,13 @@ impl Engine {
                 "identity": if n.role == "AXRow" { format!("row {}", tree::clip(&tree::row_summary(&walk.nodes, i), 200)) } else if n.role == "AXWindow" { "window".into() } else { tree::describe(n) },
             }));
             let named = if label.is_empty() { role.clone() } else { format!("{role} \"{label}\"") };
-            lines.push((priority(&role, &rest, d.is_some()), format!("{named} {rf}{rest}")));
+            // Keypads: next to "7", a number like e47 invites mistakes. These go by name only.
+            let keypad = matches!(role.as_str(), "button" | "radio") && label.chars().count() == 1 && by_label.get(label.as_str()) == Some(&1);
+            lines.push((priority(&role, &rest, d.is_some()), if keypad { format!("{named}{rest}") } else { format!("{rf} {named}{rest}") }));
         }
         // A caption next to a control of the same name, or the window's own title, says nothing new.
         let names: std::collections::HashSet<String> = controls.iter().filter(|c| c["role"] != "text").filter_map(|c| c["label"].as_str().map(tree::norm_text)).filter(|l| !l.is_empty()).collect();
-        lines.retain(|(_, l)| !(l.starts_with("text \"") && !l.contains("focused") && l.split('"').nth(1).is_some_and(|t| names.contains(&tree::norm_text(t)))));
+        lines.retain(|(_, l)| !(l.split(' ').nth(1) == Some("text") && !l.contains("focused") && !l.contains("value=") && l.split('"').nth(1).is_some_and(|t| names.contains(&tree::norm_text(t)))));
         // Keep the most useful lines within the budget, in window order.
         let mut order: Vec<usize> = (0..lines.len()).collect();
         order.sort_by_key(|&i| (lines[i].0, i));
@@ -157,10 +168,13 @@ impl Engine {
     /// Brings the session's app and its current window to the front.
     pub fn step_front(&mut self, sess: &mut Session) -> StepResult {
         let t = self.require_target(sess)?;
+        // Activation may put another window of the app first: keep the one in use.
+        let w = self.current_window(sess);
         // On purpose: the focus guard must not undo it.
         self.fronted = true;
         crate::apps::activate(t.pid);
-        if let Ok(w) = self.current_window(sess) {
+        if let Ok(w) = w {
+            let _ = w.set_bool("AXMain", true);
             let _ = w.perform("AXRaise");
         }
         Ok(json!({ "front": t.name }))

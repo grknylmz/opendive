@@ -3,6 +3,8 @@ import SwiftUI
 extension Color {
     static let dive = Color(red: 1, green: 0.353, blue: 0.212)
     static let sea = Color(red: 0.051, green: 0.361, blue: 0.388)
+    /// `sea` as text: lighter on a dark window.
+    static let seaText = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.43, green: 0.82, blue: 0.80, alpha: 1) : NSColor(srgbRed: 0.051, green: 0.361, blue: 0.388, alpha: 1) })
     static let glass = Color(red: 0.078, green: 0.125, blue: 0.122)
     static let soft = Color(red: 0.68, green: 0.74, blue: 0.73)
 }

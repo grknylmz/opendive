@@ -47,7 +47,7 @@ struct SettingsView: View {
             }
             problem
             if !m.setupNeeded && m.statusSeen {
-                Text("Ready. Press \(shortcut) in any app to start.").fontWeight(.semibold).foregroundStyle(Color.sea).padding(.top, 14)
+                Text("Ready. Press \(shortcut) in any app to start.").fontWeight(.semibold).foregroundStyle(Color.seaText).padding(.top, 14)
             }
         }
     }
@@ -55,7 +55,7 @@ struct SettingsView: View {
     private func permission(_ t: String, _ s: String, _ key: String, _ pane: String) -> some View {
         Line(t, s) {
             if m.permissions[key] == true {
-                Text("Allowed").fontWeight(.semibold).foregroundStyle(Color.sea)
+                Text("Allowed").fontWeight(.semibold).foregroundStyle(Color.seaText)
             } else {
                 Button("Allow") {
                     m.core.send("permission", ["kind": key])
@@ -79,7 +79,7 @@ struct SettingsView: View {
                 ProgressView(value: p).frame(width: 130).accessibilityLabel("\(name) download")
                 Button("Cancel") { m.core.send("cancel_download", ["id": d.id]) }
             } else if d.installed {
-                Text("Ready").fontWeight(.semibold).foregroundStyle(Color.sea)
+                Text("Ready").fontWeight(.semibold).foregroundStyle(Color.seaText)
             } else {
                 Button("Download") { m.downloadError = ""; m.core.send("download", ["id": d.id]) }
             }
@@ -119,7 +119,8 @@ struct SettingsView: View {
             .onChange(of: m.instructions) { _, v in m.set(["instructions": v]) }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Apps never sent online")
-                ForEach(m.neverSend, id: \.self) { b in
+                Text("Password managers are on this list from the start.").font(.callout).foregroundStyle(.secondary)
+                ForEach(m.neverSend.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }, id: \.self) { b in
                     HStack {
                         Text(Self.appName(b)).font(.callout)
                         Spacer()
@@ -150,7 +151,7 @@ struct SettingsView: View {
             Text("On this Mac").fontWeight(.semibold).padding(.bottom, 6)
             ForEach(m.locals.filter(\.planner)) { l in
                 if l.installed && m.progress[l.id] == nil {
-                    pick("local/\(l.id)", l.name, "Nothing leaves this Mac")
+                    pick("local/\(l.id)", l.name + (l.recommended ? " (recommended)" : ""), "Nothing leaves this Mac")
                 } else {
                     local(l, l.name + (l.recommended ? " (recommended)" : ""), l.fits ? l.note : l.note + ". Too large for this Mac")
                 }
@@ -169,7 +170,7 @@ struct SettingsView: View {
                 ForEach(g.models.prefix(12)) { r in pick(r.id, r.name, g.local ? "Nothing leaves this Mac" : "Sends window text to \(g.name)" + price(r)) }
                 if g.models.count > 12 {
                     Menu("More models") { ForEach(g.models.dropFirst(12)) { r in Button(r.name) { choose(r.id) } } }.fixedSize().padding(.vertical, 8)
-                    if g.models.dropFirst(12).contains(where: { $0.id == m.model }) { Text("In use: \(m.modelName)").foregroundStyle(Color.sea) }
+                    if g.models.dropFirst(12).contains(where: { $0.id == m.model }) { Text("In use: \(m.modelName)").foregroundStyle(Color.seaText) }
                 }
             }
             Button("Connect a provider") { page = "connect" }.padding(.top, 18)
@@ -186,7 +187,7 @@ struct SettingsView: View {
     private func pick(_ id: String, _ name: String, _ note: String) -> some View {
         Button { choose(id) } label: {
             HStack(spacing: 12) {
-                Image(systemName: m.model == id ? "largecircle.fill.circle" : "circle").foregroundStyle(m.model == id ? Color.sea : .secondary).font(.system(size: 17))
+                Image(systemName: m.model == id ? "largecircle.fill.circle" : "circle").foregroundStyle(m.model == id ? Color.seaText : .secondary).font(.system(size: 17))
                 VStack(alignment: .leading, spacing: 1) { Text(name); Text(note).font(.callout).foregroundStyle(.secondary) }
                 Spacer(minLength: 0)
                 if m.model == id, m.engine["planner"] == "loading" { Text("Loading").font(.callout).foregroundStyle(.secondary) }
@@ -267,7 +268,7 @@ struct ConnectView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title).fontWeight(.semibold)
             if let c = m.connected {
-                Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(Color.sea)
+                Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(Color.seaText)
                 if let ms = c.ms {
                     Text("The first step took \(String(format: "%.1f", Double(ms) / 1000)) seconds, and the test plan was \(c.right ? "right" : "wrong. Another model may work better").").fixedSize(horizontal: false, vertical: true)
                 }

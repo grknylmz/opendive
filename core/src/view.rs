@@ -35,7 +35,7 @@ pub struct View {
     pub web: bool,
     pub dialog: String,
     pub frame: [f64; 4],
-    /// Text found by reading pixels, as `text "…" o3` lines.
+    /// Text found by reading pixels, as `o3 text "…"` lines.
     #[serde(skip)]
     pub pixels: Vec<String>,
 }
@@ -54,11 +54,11 @@ impl View {
         if let Some(c) = self.control(r) {
             return Some(c.label.clone());
         }
-        self.pixels.iter().find(|p| p.ends_with(&format!(" {r}"))).and_then(|p| p.split('"').nth(1)).map(String::from)
+        self.pixels.iter().find(|p| p.starts_with(&format!("{r} "))).and_then(|p| p.split('"').nth(1)).map(String::from)
     }
 
     pub fn has(&self, r: &str) -> bool {
-        self.control(r).is_some() || self.pixels.iter().any(|p| p.ends_with(&format!(" {r}")))
+        self.control(r).is_some() || self.pixels.iter().any(|p| p.starts_with(&format!("{r} ")))
     }
 
     fn header(&self) -> String {
@@ -135,12 +135,12 @@ mod tests {
 
     #[test]
     fn only_changes_are_sent_for_the_same_window() {
-        let lines: Vec<String> = (0..20).map(|i| format!("button \"B{i}\" e{i}")).collect();
+        let lines: Vec<String> = (0..20).map(|i| format!("e{i} button \"B{i}\"")).collect();
         let a = View { window: "w1".into(), text: lines.join("\n"), ..Default::default() };
         let mut b = a.clone();
-        b.text = b.text.replace("button \"B3\" e3", "button \"B3\" e3 disabled");
+        b.text = b.text.replace("e3 button \"B3\"", "e3 button \"B3\" disabled");
         let s = b.prompt_since(&a);
-        assert!(s.contains("e3 disabled") && !s.contains("e7"), "{s}");
+        assert!(s.contains("e3 button \"B3\" disabled") && !s.contains("e7"), "{s}");
         assert_eq!(a.prompt_since(&a), "The window has not changed.");
         b.window = "w2".into();
         assert!(b.prompt_since(&a).contains("e7"));

@@ -8,6 +8,7 @@ mod core;
 mod formats;
 mod gate;
 mod llama;
+mod notes;
 mod plan;
 mod providers;
 mod router;

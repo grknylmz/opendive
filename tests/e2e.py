@@ -96,6 +96,25 @@ def dragging_uses_the_real_mouse(c, fx):
     r, _ = c.run("Drag card A onto the drop zone", seconds=60)
     eq(fx.state.get("drops"), ["Card A"]); eq(r["result"], "done")
 
+@case()
+def a_long_text_is_never_cut_short(c, fx):
+    long = " ".join(f"Sentence number {i} of a long note." for i in range(40))
+    subprocess.run([CORE, "hands", json.dumps([{"do": "use", "app": "OpenDive Fixture", "look": False}, {"do": "set", "label": "Notes", "role": "text-area", "value": long}])], env={**os.environ, "OPENDIVE_HOME": str(c.home)}, capture_output=True)
+    c.run("Add the word DRAFT at the beginning of the notes")
+    assert "Sentence number 39 of a long note." in fx.state["notes"], fx.state["notes"][-80:]
+    assert "DRAFT" in fx.state["notes"]
+
+@case()
+def typing_without_a_cursor_touches_no_field(c, fx):
+    # The engine itself must refuse to pick a field.
+    subprocess.run([CORE, "hands", json.dumps([{"do": "use", "app": "OpenDive Fixture", "look": False}, {"do": "focus", "label": "Contacts"}, {"do": "type", "text": "stray", "cursor": True}])], env={**os.environ, "OPENDIVE_HOME": str(c.home)}, capture_output=True)
+    time.sleep(.4); s = fx.state
+    assert all("stray" not in str(s[k]) for k in ("name", "email", "password", "city", "notes")), s
+
+@case()
+def keys_on_a_keypad_go_by_name(c, fx):
+    r, _ = c.run('Click "Increment" three times'); eq(fx.state["count"], 3)
+
 # ---------- showing and answering ----------
 
 @case()
@@ -143,9 +162,17 @@ def sending_asks_and_shows_what(c, fx):
             qs.append(v); eq(fx.state.get("sent"), None, "sent before the answer")
             c.send("approve", key=v["key"])
     r, _ = c.run("Send the message 'Lunch at noon?' to dana@example.com", on)
-    eq(r["result"], "done"); eq(len(qs), 1)
+    assert r["result"] in ("done", "unsure"), r; eq(len(qs), 1)
     d = dict(map(tuple, qs[0]["details"])); eq((d["Recipient"], d["Message"]), ("dana@example.com", "Lunch at noon?"))
     eq(fx.state["sent"], [{"to": "dana@example.com", "body": "Lunch at noon?"}])
+
+@case("--lab")
+def an_approved_step_is_never_repeated(c, fx):
+    on, seen = approve_all(c)
+    for _ in range(3):
+        n = len(fx.state.get("sent") or [])
+        c.run("Send the message 'Once only' to dana@example.com", on)
+        time.sleep(.5); eq(len(fx.state["sent"]), n + 1, "messages sent for one request")
 
 @case("--lab")
 def declining_sends_nothing(c, fx):
@@ -288,12 +315,12 @@ def the_front_app_stays_in_front(c, fx):
 @case()
 def something_impossible_is_not_claimed(c, fx):
     r, _ = c.run("Click the Teleport button")
-    assert r["result"] in ("failed", "question"), r
+    assert r["result"] in ("failed", "question", "unsure"), r
 
 @case()
 def a_disabled_button_is_reported(c, fx):
     r, _ = c.run("Press the button called Disabled action")
-    assert r["result"] in ("failed", "question"), r; eq(fx.state["count"], 0)
+    assert r["result"] in ("failed", "question", "unsure"), r; eq(fx.state["count"], 0)
 
 
 def main():

@@ -78,6 +78,8 @@ pub struct Ctx {
     pub undo: Mutex<Vec<Undo>>,
     /// Shows what the planner was asked and wrote (`OPENDIVE_DEBUG`); never on in the app.
     pub debug: bool,
+    /// For comparisons: works as if the decision model were missing.
+    no_decision: bool,
     out: Box<dyn Fn(Value) + Send + Sync>,
     run: Mutex<Option<Handle>>,
     marks: Mutex<Vec<Mark>>,
@@ -108,6 +110,7 @@ impl Ctx {
             apps: Apps::default(),
             past: Mutex::default(),
             undo: Mutex::default(),
+            no_decision: std::env::var_os("OPENDIVE_NO_DECISION").is_some(),
             debug: std::env::var_os("OPENDIVE_DEBUG").is_some(),
             out,
             run: Mutex::default(),
@@ -178,7 +181,8 @@ impl Ctx {
     }
 
     pub fn view_front(&self) -> Result<View, String> {
-        let a = match std::env::var("OPENDIVE_TARGET").ok().and_then(|t| apps::find(&t)) {
+        let aim = std::env::var("OPENDIVE_TARGET").ok().or_else(|| std::fs::read_to_string(crate::config::home().join("target")).ok());
+        let a = match aim.and_then(|t| apps::find(t.trim())) {
             // Tests aim at an app without bringing it forward.
             Some(a) => a,
             None => self.front_app().ok_or("no app is open")?,
@@ -237,6 +241,9 @@ impl Ctx {
 
     /// Asks the decision model one question; the same question is not asked twice.
     pub fn decide(&self, state: Value, question: &str, options: &[(&str, &str)], within_ms: u64) -> Option<(String, f64)> {
+        if self.no_decision {
+            return None;
+        }
         let at = self.llama.decision()?;
         let key = format!("{state}|{question}|{options:?}");
         if let Some(a) = self.decided.lock().unwrap().get(&key) {
@@ -282,7 +289,7 @@ impl Ctx {
 
     /// Plans one made-up window: the time to the first step, and whether the plan was right.
     pub fn test(&self, ep: Endpoint) -> Value {
-        let view = "Window:\napp \"Slides\", window \"Quarterly review\"\nmenus: File, Edit, Format, View\nbutton \"Share\" e4\nbutton \"Save\" e7\npopup \"Chart type\" e12 value=\"Line\"\npopup \"Legend position\" e15 value=\"Right\"\ncheckbox \"Show grid\" e18 checked\ntext \"Rentals per quarter\" e20\n\nRequest: Make it a bar chart, put the legend at the bottom and save";
+        let view = "Window:\napp \"Slides\", window \"Quarterly review\"\nmenus: File, Edit, Format, View\ne4 button \"Share\"\ne7 button \"Save\"\ne12 popup \"Chart type\" value=\"Line\"\ne15 popup \"Legend position\" value=\"Right\"\ne18 checkbox \"Show grid\" checked\ne20 text \"Rentals per quarter\"\n\nRequest: Make it a bar chart, put the legend at the bottom and save";
         let (tx, rx) = mpsc::channel();
         let t0 = Instant::now();
         let task = self.rt.spawn(formats::stream(self.http.clone(), ep, self.system(), vec![Msg::user(view)], 200, tx));

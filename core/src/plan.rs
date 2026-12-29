@@ -12,6 +12,8 @@ pub enum Action {
     Click { count: u32, right: bool },
     Set(String),
     Type(String),
+    /// Adds text at the start of a field.
+    TypeFirst(String),
     Select(String),
     Key(String),
     Menu(Vec<String>),
@@ -41,7 +43,7 @@ impl Step {
 
     /// Whether the step can change something in an app.
     pub fn changes(&self) -> bool {
-        matches!(self.action, Action::Click { .. } | Action::Set(_) | Action::Type(_) | Action::Select(_) | Action::Key(_) | Action::Menu(_) | Action::Drag(_))
+        matches!(self.action, Action::Click { .. } | Action::Set(_) | Action::Type(_) | Action::TypeFirst(_) | Action::Select(_) | Action::Key(_) | Action::Menu(_) | Action::Drag(_))
     }
 
     /// The engine step. `expect` is what the target looked like when it was planned.
@@ -67,7 +69,9 @@ impl Step {
                 v
             }
             Action::Set(t) => json!({ "do": "set", "value": t, "strict": true }),
-            Action::Type(t) => json!({ "do": "type", "text": t, "at": if self.target.is_some() { "end" } else { "caret" } }),
+            Action::Type(t) if self.target.is_none() => json!({ "do": "type", "text": t, "cursor": true }),
+            Action::Type(t) => json!({ "do": "type", "text": t, "at": "end" }),
+            Action::TypeFirst(t) => json!({ "do": "type", "text": t, "at": "start" }),
             Action::Select(o) => json!({ "do": "select", "option": o, "strict": true }),
             Action::Key(k) => json!({ "do": "key", "keys": k }),
             Action::Menu(p) => json!({ "do": "menu", "path": p, "strict": true }),
@@ -137,13 +141,35 @@ fn is_ref(s: &str) -> bool {
     s.len() > 1 && matches!(s.as_bytes()[0], b'e' | b'o') && s[1..].bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Parses one line. `Ok(None)` for blank lines and code fences.
-pub fn parse(line: &str) -> Result<Option<Step>, String> {
+const VERBS: &[&str] = &["use", "window", "open", "click", "double", "right", "set", "type", "select", "key", "menu", "scroll", "wait", "drag", "look", "point", "circle", "note", "say", "ask", "done", "fail"];
+/// Steps whose words may be written without quotes: nothing is split off after them.
+const LOOSE: &[&str] = &["menu", "point", "circle", "done", "fail"];
+
+/// Parses a line: one step, or several complete ones written after each other.
+pub fn parse(line: &str) -> Result<Vec<Step>, String> {
     let line = line.trim();
-    if line.is_empty() || line.starts_with("```") {
-        return Ok(None);
+    if line.is_empty() || line.starts_with("```") || matches!(line.to_lowercase().as_str(), "steps:" | "step:" | "plan:") {
+        return Ok(vec![]);
     }
-    let t = tokens(line)?;
+    let all = tokens(line)?;
+    let mut parts: Vec<Vec<(bool, String)>> = vec![vec![]];
+    for t in all {
+        let part = parts.last().unwrap();
+        let loose = part.first().is_some_and(|f| LOOSE.contains(&f.1.to_lowercase().as_str()));
+        if !t.0 && !loose && matches!(t.1.as_str(), "|" | ";") {
+            parts.push(vec![]);
+            continue;
+        }
+        // Verbs are lower case, so "menu File > Open" and names are never cut apart.
+        if !t.0 && !loose && !part.is_empty() && VERBS.contains(&t.1.as_str()) {
+            parts.push(vec![]);
+        }
+        parts.last_mut().unwrap().push(t);
+    }
+    parts.iter().filter(|p| !p.is_empty()).map(|p| parse_one(p, line)).collect()
+}
+
+fn parse_one(t: &[(bool, String)], line: &str) -> Result<Step, String> {
     let bad = || format!("not a step: {}", line.chars().take(80).collect::<String>());
     let (false, verb) = (t[0].0, t[0].1.to_lowercase()) else { return Err(bad()) };
     let mut rest = &t[1..];
@@ -184,6 +210,11 @@ pub fn parse(line: &str) -> Result<Option<Step>, String> {
             }
         }
         "click" | "double" | "right" => {
+            // By name, for keypads and the like; resolved to exactly one control before it runs.
+            if let ([(true, n)], None) = (rest, &target) {
+                target = Some(format!("\"{n}\""));
+                rest = &[];
+            }
             need(&target)?;
             none(rest)?;
             Action::Click { count: if verb == "double" { 2 } else { 1 }, right: verb == "right" }
@@ -196,7 +227,10 @@ pub fn parse(line: &str) -> Result<Option<Step>, String> {
                 _ => return Err(bad()),
             }
         }
-        "type" => Action::Type(text(rest)?),
+        "type" => match rest {
+            [(false, w), (true, t)] if w == "first" && target.is_some() => Action::TypeFirst(t.clone()),
+            _ => Action::Type(text(rest)?),
+        },
         "select" => {
             need(&target)?;
             Action::Select(text(rest)?)
@@ -256,7 +290,7 @@ pub fn parse(line: &str) -> Result<Option<Step>, String> {
         }
         _ => return Err(bad()),
     };
-    Ok(Some(Step { action, target }))
+    Ok(Step { action, target })
 }
 
 /// Cuts streamed text into lines and drops `<think>` blocks some local models emit.
@@ -307,10 +341,11 @@ impl Lines {
 pub const SYSTEM: &str = r#"You are OpenDive. You operate apps on a Mac by writing steps, one per line. Each line runs as soon as you write it. Write steps only: no explanations, no JSON, no Markdown, and never two steps on one line.
 
 Steps:
-click e5               press a control; double e5 opens it; right e5 shows its context menu
+click e5               press a control; controls shown without a reference are pressed by name: click "7"
+double e5              open an item; right e5 shows its context menu
 set e5 "text"          replace a field's text; checkboxes take on or off; sliders a number
-type e5 "text"         add text at the end of a field; type "text" adds it at the cursor
-select e5 "Option"     choose in a popup, combo box, list or tab group
+type e5 "text"         add text at the end of a field; type e5 first "text" adds it at the start; type "text" at the cursor
+select e5 "Option"     choose in a popup, menu-button, combo box, list or tab group
 key cmd+s              press a shortcut or a key (enter, esc, tab, down, ...)
 menu File > Export     choose a menu-bar item
 scroll down            also up, top, bottom; scroll e5 brings a control into view
@@ -331,6 +366,7 @@ Rules:
 - Use only references (e5, o3) that appear in the newest window. Never invent one.
 - Write a step for every part of the request, then done on its own line. Always end with done, look, ask or fail. If a step opens a window, dialog, menu or other app you have not seen yet, write look right after it and nothing more. Without such a step, do not write look: it shows the same window again.
 - Do exactly what was asked. Do not add extra changes, and do not save, send or close unless asked.
+- Commands that work on text need it selected first: click the text, then key cmd+a.
 - Do not open an app that is already shown. If what you need is in one of the other windows listed, switch to it with window, then look.
 - Prefer set for fields, select for popups, and menu for menu commands. Do not click a popup or a field first.
 - If the window already is as asked, write only done.
@@ -346,7 +382,9 @@ mod tests {
     use super::*;
 
     fn p(s: &str) -> Step {
-        parse(s).unwrap().unwrap()
+        let mut v = parse(s).unwrap();
+        assert_eq!(v.len(), 1, "{s}");
+        v.remove(0)
     }
 
     #[test]
@@ -357,6 +395,7 @@ mod tests {
         assert_eq!(p("menu File > Export as PDF…").action, Action::Menu(vec!["File".into(), "Export as PDF…".into()]));
         assert_eq!(p("menu \"File > Save\"").action, Action::Menu(vec!["File".into(), "Save".into()]));
         assert_eq!(p("type \"a\\nb \\\"c\\\"\"").action, Action::Type("a\nb \"c\"".into()));
+        assert_eq!(p("type e3 first \"Draft\\n\"").action, Action::TypeFirst("Draft\n".into()));
         assert_eq!(p("set e3 on").action, Action::Set("on".into()));
         assert_eq!(p("key cmd+S").action, Action::Key("cmd+s".into()));
         assert_eq!(p("open \"https://a.b\" in \"Safari\"").action, Action::Open { what: "https://a.b".into(), app: Some("Safari".into()) });
@@ -364,14 +403,28 @@ mod tests {
         assert_eq!(p("look closely").action, Action::Look { closely: true });
         assert_eq!(p("done All set").action, Action::Done("All set".into()));
         assert_eq!(p("scroll e9").action, Action::Scroll("into-view".into()));
-        assert_eq!(parse("```").unwrap(), None);
+        assert!(parse("```").unwrap().is_empty());
     }
 
     #[test]
     fn anything_else_is_rejected() {
-        for s in ["Sure! Here is the plan:", "click Save", "click e5 now", "click", "select e5 Bar", "type e5", "{\"do\":\"click\"}", "set \"x\"", "menu File", "click e5\" onclick", "rm -rf /", "use Safari", "key cmd s"] {
+        assert_eq!(p("click \"7\"").target.as_deref(), Some("\"7\""));
+        for s in ["Sure! Here is the plan:", "click Save", "click e5 now", "click", "click e5 \"Save\"", "select e5 Bar", "type e5", "{\"do\":\"click\"}", "set \"x\"", "menu File", "click e5\" onclick", "rm -rf /", "use Safari", "key cmd s"] {
             assert!(parse(s).is_err(), "{s} should be rejected");
         }
+    }
+
+    #[test]
+    fn complete_steps_on_one_line_are_taken_apart() {
+        let v = parse("set e100 \"Kim\" set e102 \"3\" select e107 \"Excavator\" click e108").unwrap();
+        assert_eq!(v.len(), 4);
+        assert_eq!(v[2], Step::new(Action::Select("Excavator".into()), Some("e107")));
+        assert_eq!(parse("click e1 | click e2").unwrap().len(), 2);
+        // Quoted words and closing remarks stay whole.
+        assert_eq!(parse("type e1 \"click e2\"").unwrap().len(), 1);
+        assert_eq!(parse("done click e2 worked").unwrap().len(), 1);
+        assert_eq!(parse("menu File > open recent").unwrap().len(), 1);
+        assert!(parse("set e100 \"Kim\" then click e2").is_err());
     }
 
     #[test]

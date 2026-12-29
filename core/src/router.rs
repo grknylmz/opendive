@@ -12,8 +12,18 @@ pub enum Route {
     Reflex(Reflex),
     /// One action on a control the user named.
     Direct { verb: Verb, name: String },
-    /// Everything else. `guide` when the user wants to be shown or told, not have it done.
-    Plan { guide: bool },
+    /// Everything else.
+    Plan(Mode),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Mode {
+    /// Do it.
+    Act,
+    /// Show where or how; touch nothing.
+    Show,
+    /// Answer a question; may move around to find the answer, but change nothing.
+    Answer,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -43,7 +53,8 @@ static OPEN: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(open|launch|start|swi
 static KEY: LazyLock<Regex> = LazyLock::new(|| re(r"^(press|hit) (enter|return|escape|esc|space|tab|(?:(?:cmd|command|ctrl|control|alt|option|shift)[ +-]+)+[a-z0-9])$"));
 static PRESS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(press|click|click on|tap|hit|push) (the )?(.+?)( button| link| tab| checkbox| icon)?$"));
 static ON: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(check|tick|enable|turn on|switch on|uncheck|untick|disable|turn off|switch off) (the )?(.+?)( checkbox| option| switch| setting)?$"));
-static GUIDE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(where|show me (where|how)|how (do|can|would|to)|teach me|what|which|who|when|why|is |are |does |do i|did |explain|point (to|at|out)|circle |highlight |read |summari[sz]e|tell me)"));
+static SHOW: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(where|show me (where|how)|how (do|can|would|to)|teach me|point (to|at|out)|circle |highlight )"));
+static ANSWER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(what|which|who|when|why|how (many|much|long|old|big|far)|is |are |does |do i|did |explain|read |summari[sz]e|tell me)"));
 
 pub fn clean(text: &str) -> String {
     let t = text.trim().trim_end_matches(['.', '!']).trim();
@@ -79,9 +90,15 @@ pub fn route(text: &str, is_app: impl Fn(&str) -> Option<String>) -> Route {
             return Route::Reflex(Reflex::Open(app));
         }
     }
-    if l.ends_with('?') || GUIDE.is_match(&l) {
-        // "Can you turn it on?" is a request, and `clean` has removed the "can you".
-        return Route::Plan { guide: GUIDE.is_match(&l) };
+    if SHOW.is_match(&l) {
+        return Route::Plan(Mode::Show);
+    }
+    if ANSWER.is_match(&l) {
+        return Route::Plan(Mode::Answer);
+    }
+    // "Can you turn it on?" is a request: `clean` has removed the "can you".
+    if l.ends_with('?') {
+        return Route::Plan(Mode::Act);
     }
     if let Some(c) = PRESS.captures(&t) {
         return Route::Direct { verb: Verb::Press, name: c[3].to_string() };
@@ -91,7 +108,7 @@ pub fn route(text: &str, is_app: impl Fn(&str) -> Option<String>) -> Route {
         let off = matches!(v.as_str(), "uncheck" | "untick" | "disable" | "turn off" | "switch off");
         return Route::Direct { verb: if off { Verb::Off } else { Verb::On }, name: c[3].to_string() };
     }
-    Route::Plan { guide: false }
+    Route::Plan(Mode::Act)
 }
 
 /// How well the window answers a named control.
@@ -151,17 +168,19 @@ mod tests {
     fn named_controls_go_direct_and_the_rest_is_planned() {
         assert_eq!(r("click the Save button"), Route::Direct { verb: Verb::Press, name: "Save".into() });
         assert_eq!(r("turn off Bluetooth"), Route::Direct { verb: Verb::Off, name: "Bluetooth".into() });
-        assert_eq!(r("open Safari and go to apple.com"), Route::Plan { guide: false });
-        assert_eq!(r("open the quarterly report"), Route::Plan { guide: false });
-        assert_eq!(r("make it a bar chart"), Route::Plan { guide: false });
+        assert_eq!(r("open Safari and go to apple.com"), Route::Plan(Mode::Act));
+        assert_eq!(r("open the quarterly report"), Route::Plan(Mode::Act));
+        assert_eq!(r("make it a bar chart"), Route::Plan(Mode::Act));
     }
 
     #[test]
     fn questions_are_guided() {
-        assert_eq!(r("Where do I turn on dark mode?"), Route::Plan { guide: true });
-        assert_eq!(r("show me how to add a layer mask"), Route::Plan { guide: true });
-        assert_eq!(r("Can you turn it on for me?"), Route::Plan { guide: false });
-        assert_eq!(r("show the sidebar"), Route::Plan { guide: false });
+        assert_eq!(r("Where do I turn on dark mode?"), Route::Plan(Mode::Show));
+        assert_eq!(r("show me how to add a layer mask"), Route::Plan(Mode::Show));
+        assert_eq!(r("What does this cost?"), Route::Plan(Mode::Answer));
+        assert_eq!(r("How many lines are there?"), Route::Plan(Mode::Answer));
+        assert_eq!(r("Can you turn it on for me?"), Route::Plan(Mode::Act));
+        assert_eq!(r("show the sidebar"), Route::Plan(Mode::Act));
     }
 
     #[test]

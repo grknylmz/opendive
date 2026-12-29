@@ -31,6 +31,8 @@ const ATTRS: [&str; 17] = [
 /// Containers whose children can run into thousands (only visible rows are walked).
 const BIG: [&str; 6] = ["AXTable", "AXOutline", "AXList", "AXBrowser", "AXGrid", "AXCollection"];
 const MAX_CHILDREN: usize = 120;
+/// How much of a field's text the planner sees.
+pub const SHOWN: usize = 500;
 
 #[derive(Clone)]
 pub struct Node {
@@ -83,7 +85,10 @@ impl Node {
 
     pub fn value_text(&self) -> Option<String> {
         if self.role == "AXStaticText" || self.role == "AXHeading" {
-            return None;
+            // Usually the text is the name. A display ("Edit field" showing 42) has both.
+            let v = self.value.as_ref().and_then(|v| v.display())?;
+            let named = [&self.title, &self.desc, &self.title_el].iter().any(|s| !s.trim().is_empty());
+            return (named && norm_text(&v) != norm_text(&self.label())).then_some(v);
         }
         self.value.as_ref().and_then(|v| v.display())
     }
@@ -477,13 +482,13 @@ fn flags(n: &Node) -> String {
             } else if let Some(v) = n.value_text() {
                 let total = v.chars().count();
                 // Written the way the planner writes it, so a line break is not taken for a mistake.
-                let mut shown: String = v.chars().take(160).collect::<String>().replace('\\', "\\\\").replace('\n', "\\n").replace('"', "\\\"");
-                if total > 160 {
+                let mut shown: String = v.chars().take(SHOWN).collect::<String>().replace('\\', "\\\\").replace('\n', "\\n").replace('"', "\\\"");
+                if total > SHOWN {
                     shown.push('…');
                 }
                 if !(n.role == "AXButton" && v.is_empty()) {
                     let mut item = format!("value=\"{shown}\"");
-                    if total > 160 {
+                    if total > SHOWN {
                         item.push_str(&format!(" ({total} chars)"));
                     }
                     f.push(item);

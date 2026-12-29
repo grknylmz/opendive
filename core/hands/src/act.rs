@@ -123,6 +123,11 @@ fn build_menu_index(pid: i32) -> MenuIndex {
     idx
 }
 
+/// What a menu item says: Chrome gives the choices of a web page's popup only a value.
+fn item_name(it: &El) -> String {
+    ["AXTitle", "AXValue", "AXDescription"].iter().filter_map(|a| it.string(a)).find(|t| !t.trim().is_empty()).unwrap_or_default()
+}
+
 impl Engine {
     /// ⌘A / ⌘C / ⌘X / ⌘V on the focused text element of the session's window, done with
     /// Accessibility. `None` when the shortcut is not one of them or no text has focus there.
@@ -379,6 +384,17 @@ impl Engine {
             }
             "AXSlider" | "AXIncrementor" | "AXLevelIndicator" => {
                 let want = value.as_f64().or_else(|| value.as_str().and_then(|t| t.trim().parse().ok())).ok_or("a slider takes a number")?;
+                // Number fields in web pages are steppers whose value is text.
+                if el.get("AXValue").ok().and_then(|x| match x { AxVal::Num(_) => Some(()), _ => None }).is_none() && el.set_str("AXValue", value.as_str().unwrap_or(&want.to_string())).is_ok() {
+                    let t0 = Instant::now();
+                    while t0.elapsed() < Duration::from_millis(500) {
+                        self.settle(pid, 30, 100);
+                        if el.string("AXValue").and_then(|v| v.trim().parse::<f64>().ok()) == Some(want) {
+                            v["value"] = json!(want);
+                            return Ok(v);
+                        }
+                    }
+                }
                 if el.set_num("AXValue", want).is_err() || (el.get("AXValue").ok().and_then(|x| x.as_num()).unwrap_or(f64::NAN) - want).abs() > 0.51 {
                     // Step towards it.
                     for _ in 0..400 {
@@ -402,6 +418,9 @@ impl Engine {
                 let picked = self.pick_from_menu(&el, &option, pid, step.get("strict").and_then(Value::as_bool).unwrap_or(false))?;
                 v["value"] = json!(picked);
             }
+            "AXRow" | "AXTab" | "AXTabButton" if value.is_string() => {
+                return Err(format!("{} is not a text field, so it has no text to set", r.desc));
+            }
             "AXRow" | "AXTab" | "AXTabButton" => {
                 el.set_bool("AXSelected", value.as_bool().unwrap_or(true)).map_err(|e| err("select", e))?;
             }
@@ -414,7 +433,7 @@ impl Engine {
                 // Text fields commit on focus loss in some apps: confirm where offered. Search
                 // fields only search on their action.
                 if step.get("confirm").and_then(Value::as_bool).unwrap_or(node.subrole == "AXSearchField") {
-                    let _ = el.perform("AXConfirm");
+                    v["confirmed"] = json!(el.perform("AXConfirm").is_ok());
                 }
                 self.settle(pid, 40, 300);
                 if !node.is_secure() {
@@ -422,6 +441,7 @@ impl Engine {
                     if now != text {
                         v["value"] = json!(now);
                         v["note"] = json!("the app changed or rejected the value");
+                        v["rejected"] = json!(tree::norm_text(&now) != tree::norm_text(&text));
                     } else {
                         v["value"] = json!(tree::clip(&now, 120));
                     }
@@ -456,13 +476,27 @@ impl Engine {
                     break;
                 }
             }
+            // Popups in web pages show their choices elsewhere: in the window, or as the focused menu.
+            if t0.elapsed() > Duration::from_millis(150) {
+                let roots = El::app(pid).element("AXFocusedUIElement").into_iter().chain(el.window());
+                for root in roots {
+                    let walk = tree::walk(&root, &tree::WalkOpts { max_nodes: 3000, ..Default::default() });
+                    items = walk.nodes.iter().filter(|n| n.role == "AXMenuItem").map(|n| n.el.clone()).collect();
+                    if !items.is_empty() {
+                        break;
+                    }
+                }
+                if !items.is_empty() {
+                    break;
+                }
+            }
         }
         if items.is_empty() {
             return Err("the menu did not open".into());
         }
         let mut best: Option<(f64, El, String)> = None;
         for it in &items {
-            let title = it.string("AXTitle").unwrap_or_default();
+            let title = item_name(it);
             if title.is_empty() {
                 continue;
             }
@@ -472,7 +506,7 @@ impl Engine {
             }
         }
         let Some((_, item, title)) = best else {
-            let names: Vec<String> = items.iter().filter_map(|i| i.string("AXTitle")).filter(|t| !t.is_empty()).collect();
+            let names: Vec<String> = items.iter().map(item_name).filter(|t| !t.is_empty()).collect();
             let _ = el.perform("AXCancel");
             let _ = input::key_chord(&self.src, input::Dest::Pid(pid), 0, 53);
             return Err(format!("no option \"{option}\" (options: {})", names.join(", ")));
@@ -486,6 +520,10 @@ impl Engine {
             while t0.elapsed() < Duration::from_millis(800) && el.string("AXValue").map(|v| tree::norm_text(&v) != tree::norm_text(&title)).unwrap_or(false) {
                 crate::cf::pump_run_loop(0.02);
             }
+            let now = el.string("AXValue").unwrap_or_default();
+            if !now.is_empty() && el.role().as_deref() == Some("AXPopUpButton") && tree::norm_text(&now) != tree::norm_text(&title) {
+                return Err(format!("the choice did not take effect; it still shows \"{now}\""));
+            }
         }
         Ok(title)
     }
@@ -497,6 +535,14 @@ impl Engine {
         let clear = step.get("clear").and_then(Value::as_bool).unwrap_or(false);
         let at = s(step, "at").unwrap_or("end");
         let has_target = ["target", "ref", "label", "role"].iter().any(|k| step.get(*k).is_some()) || step.get("at").map(|v| v.is_array()).unwrap_or(false);
+        if !has_target && step.get("cursor").and_then(Value::as_bool) == Some(true) {
+            // At the cursor, wherever the user or a step before put it: real keys, and never a
+            // field picked by us.
+            self.yield_to_typing();
+            input::type_text(&self.src, self.dest(pid), &text, 6);
+            self.settle(pid, 60, 400);
+            return Ok(json!({ "tier": "input", "chars": text.chars().count() }));
+        }
         let r = if has_target {
             self.resolve(sess, step, "target")?
         } else {

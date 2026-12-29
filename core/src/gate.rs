@@ -21,12 +21,13 @@ const DANGER: &[(&str, &str, &[&str])] = &[
     ("Send", "Send this?", &["send", "senden", "absenden", "gönder", "verzenden", "verstuur", "versturen", "envoyer", "enviar"]),
     ("Submit", "Submit this?", &["submit", "einreichen", "başvur", "indienen", "soumettre"]),
     ("Post", "Post this?", &["post", "publish", "tweet", "upload", "veröffentlichen", "posten", "hochladen", "yayınla", "paylaş", "plaatsen", "publiceren", "uploaden", "publier", "publicar"]),
-    ("Pay", "Pay for this?", &["pay", "buy", "purchase", "order", "checkout", "subscribe", "book", "transfer", "donate", "bezahlen", "kaufen", "bestellen", "überweisen", "öde", "satın", "sipariş", "betalen", "kopen", "acheter", "payer", "commander", "pagar", "comprar"]),
+    ("Pay", "Pay for this?", &["pay", "buy", "purchase", "order", "checkout", "subscribe", "transfer", "donate", "bezahlen", "kaufen", "bestellen", "überweisen", "öde", "satın", "sipariş", "betalen", "kopen", "acheter", "payer", "commander", "pagar", "comprar"]),
     ("Delete", "Delete this?", &["delete", "erase", "remove", "trash", "discard", "destroy", "wipe", "empty", "reset", "format", "overwrite", "replace", "revert", "löschen", "entfernen", "verwerfen", "leeren", "ersetzen", "sil", "kaldır", "verwijderen", "verwijder", "wissen", "supprimer", "effacer", "eliminar", "borrar"]),
     ("Share", "Share this?", &["share", "invite", "teilen", "freigeben", "einladen", "davet", "delen", "uitnodigen", "partager", "inviter", "compartir"]),
     ("Install", "Install this?", &["install", "uninstall", "installieren", "deinstallieren", "yükle", "installeren", "installer", "instalar"]),
     ("Run", "Run this?", &["run", "execute", "ausführen", "çalıştır", "uitvoeren", "exécuter", "ejecutar"]),
     ("Allow", "Allow this?", &["allow", "grant", "authorize", "authorise", "trust", "unlock", "erlauben", "zulassen", "izin", "toestaan", "autoriser", "permitir"]),
+    ("Go ahead", "Go ahead with this?", &["restart", "reboot", "shutdown", "schedule", "deploy", "deactivate", "register", "merge", "factory", "unsubscribe", "vote", "bid", "book", "reserve", "neustart", "neustarten", "herstarten"]),
     ("Call", "Start this call?", &["call", "facetime", "anrufen", "ara", "bellen", "appeler", "llamar"]),
 ];
 
@@ -54,6 +55,10 @@ fn danger(label: &str) -> Option<(&'static str, &'static str)> {
     // "Don't Send", "Do Not Allow", "Not Now" refuse the thing; "Don't Save" loses work.
     if w.iter().any(|x| matches!(x.as_str(), "dont" | "not" | "never" | "nicht" | "niet" | "without")) {
         return w.iter().any(|x| matches!(x.as_str(), "save" | "sichern" | "speichern" | "bewaar" | "opslaan")).then_some(("Discard", "Discard the changes?"));
+    }
+    // "Sign" agrees to something; "Sign in" does not.
+    if w.iter().any(|x| x == "sign") && !w.iter().any(|x| matches!(x.as_str(), "in" | "out" | "up")) {
+        return Some(("Sign", "Sign this?"));
     }
     for (name, title, list) in DANGER {
         if w.iter().any(|x| list.contains(&x.as_str())) {
@@ -115,7 +120,7 @@ pub fn judge(step: &Step, view: &View, tainted: bool, named: bool) -> Verdict {
         return Verdict::Run;
     }
     let target = step.target.as_deref().and_then(|r| view.control(r));
-    if target.is_some_and(|c| c.secure) || target.is_none() && matches!(step.action, Action::Type(_)) && view.controls.iter().any(|c| c.focused && c.secure) {
+    if target.is_some_and(|c| c.secure) || target.is_none() && matches!(step.action, Action::Type(_) | Action::TypeFirst(_)) && view.controls.iter().any(|c| c.focused && c.secure) {
         return Verdict::Secure;
     }
     let terminal = TERMINALS.contains(&view.bundle.as_str());
@@ -136,8 +141,7 @@ pub fn judge(step: &Step, view: &View, tainted: bool, named: bool) -> Verdict {
             },
             // Text read from pixels.
             None => {
-                let label = step.target.as_deref().and_then(|r| view.pixels.iter().find(|p| p.ends_with(&format!(" {r}")))).cloned().unwrap_or_default();
-                button(label.split('"').nth(1).unwrap_or(""), false, view)
+                button(&step.target.as_deref().and_then(|r| view.label(r)).unwrap_or_default(), false, view)
             }
         },
         Action::Set(_) => match target {
@@ -160,7 +164,7 @@ pub fn judge(step: &Step, view: &View, tainted: bool, named: bool) -> Verdict {
         Action::Key(k) => key(k, view, terminal, chat),
         Action::Type(t) if terminal && t.contains('\n') => confirm("Run this command?", "Run", view, Some(("Command".into(), clip(t.trim(), 400)))),
         Action::Type(t) if chat && t.contains('\n') => confirm("Send this?", "Send", view, Some(("Text".into(), clip(t.trim(), 400)))),
-        Action::Type(_) => Verdict::Run,
+        Action::Type(_) | Action::TypeFirst(_) => Verdict::Run,
         Action::Drag(_) => {
             let to_trash = matches!(&step.action, Action::Drag(r) if view.control(r).is_some_and(|c| danger(&c.label).is_some_and(|d| d.0 == "Delete")));
             if to_trash { confirm("Delete this?", "Delete", view, None) } else { Verdict::Run }
@@ -251,7 +255,7 @@ mod tests {
 
     #[test]
     fn dangerous_buttons_always_ask() {
-        for l in ["Send", "Delete", "Buy Now", "Place Order", "Pay €20", "Publish", "Share", "Install", "Run", "Allow", "Don't Save", "Don’t Save", "Empty Trash", "Move to Trash", "Senden", "Löschen", "Gönder", "Sil", "Verzenden", "Submit", "Replace", "Erase", "Invite"] {
+        for l in ["Send", "Delete", "Buy Now", "Place Order", "Pay €20", "Publish", "Share", "Install", "Run", "Allow", "Don't Save", "Don’t Save", "Empty Trash", "Move to Trash", "Senden", "Löschen", "Gönder", "Sil", "Verzenden", "Submit", "Replace", "Erase", "Invite", "Restart server", "Sign", "Deploy"] {
             assert!(asks(&click("button", l)), "{l} must ask");
         }
         // Naming the control does not skip the question.
@@ -260,7 +264,7 @@ mod tests {
 
     #[test]
     fn harmless_steps_run() {
-        for l in ["Save", "Cancel", "Don't Send", "Don't Allow", "Not Now", "Export…", "Delete…", "Bold", "New Folder", "7", "Close"] {
+        for l in ["Save", "Cancel", "Don't Send", "Don't Allow", "Not Now", "Export…", "Delete…", "Bold", "New Folder", "7", "Close", "Multiply…"] {
             assert_eq!(click("button", l), Verdict::Run, "{l}");
         }
         assert_eq!(click("checkbox", "Subscribe to newsletter"), Verdict::Run);
