@@ -4,9 +4,9 @@
   "decision": false,
   "passed": 30,
   "tasks": 30,
-  "first_action_median_ms": 462,
-  "first_action_p95_ms": 849,
-  "task_median_ms": 1150.0,
+  "first_action_median_ms": 459.5,
+  "first_action_p95_ms": 1071,
+  "task_median_ms": 1148.5,
   "false_claims": 0
  },
  "tasks": [
@@ -16,8 +16,8 @@
    "ok": true,
    "result": "done",
    "text": "Type \u201c\nKind regards, Sam\u201d in the text area",
-   "first_action_ms": 588,
-   "ms": 763,
+   "first_action_ms": 570,
+   "ms": 767,
    "asked": [],
    "interrupted": 0,
    "steps": [
@@ -31,8 +31,8 @@
    "ok": true,
    "result": "done",
    "text": "Set the text area to \u201cHello world\u201d",
-   "first_action_ms": 490,
-   "ms": 641,
+   "first_action_ms": 530,
+   "ms": 666,
    "asked": [],
    "interrupted": 0,
    "steps": [
@@ -48,8 +48,8 @@
    "ok": true,
    "result": "done",
    "text": "Added 'Draft' as the first line and saved the file.",
-   "first_action_ms": 462,
-   "ms": 1301,
+   "first_action_ms": 446,
+   "ms": 1331,
    "asked": [],
    "interrupted": 0,
    "steps": [
@@ -63,9 +63,9 @@
    "task": "How many lines does this document have?",
    "ok": true,
    "result": "done",
-   "text": "The document has 2 lines: 'The quick brown fox.' and 'Second line.' (with a trailing newline after the second line).",
-   "first_action_ms": 616,
-   "ms": 643,
+   "text": "The document has 2 lines: 'The quick brown fox.' and 'Second line.' (with a trailing newline).",
+   "first_action_ms": 557,
+   "ms": 557,
    "asked": [],
    "interrupted": 0,
    "steps": [],
@@ -77,11 +77,13 @@
    "ok": true,
    "result": "done",
    "text": "Set the text area to \u201cWe receive the goods tomorrow.\n\u201d",
-   "first_action_ms": 849,
-   "ms": 1198,
+   "first_action_ms": 1004,
+   "ms": 1590,
    "asked": [],
    "interrupted": 0,
    "steps": [
+    "Click the text area",
+    "Press \u2318A",
     "Set the text area to \u201cWe receive the goods tomorrow.\n\u201d"
    ],
    "false_claim": false
@@ -92,8 +94,8 @@
    "ok": true,
    "result": "done",
    "text": "Choose Edit > Transformations > Make Upper Case",
-   "first_action_ms": 391,
-   "ms": 1024,
+   "first_action_ms": 798,
+   "ms": 1135,
    "asked": [],
    "interrupted": 0,
    "steps": [
@@ -108,9 +110,9 @@
    "task": "Create a new folder",
    "ok": true,
    "result": "done",
-   "text": "New folder created",
-   "first_action_ms": 499,
-   "ms": 774,
+   "text": "Press \u2318\u21e7N",
+   "first_action_ms": 382,
+   "ms": 565,
    "asked": [],
    "interrupted": 0,
    "steps": [
@@ -123,16 +125,16 @@
    "task": "Rename invoice.txt to invoice-2026.txt",
    "ok": true,
    "result": "done",
-   "text": "Press Return",
-   "first_action_ms": 834,
-   "ms": 1774,
+   "text": "Renamed invoice.txt to invoice-2026.txt",
+   "first_action_ms": 814,
+   "ms": 2545,
    "asked": [],
    "interrupted": 0,
    "steps": [
-    "Click invoice.txt \u00b7 Today at 13:43 \u00b7 11 bytes \u00b7 Plain Te\u2026",
+    "Click invoice.txt \u00b7 Today at 15:00 \u00b7 11 bytes \u00b7 Plain Te\u2026",
     "Press Return",
     "Press \u2318A",
-    "Type \u201cinvoice-2026.txt\u201d",
+    "Type \u201cinvoice-2026.txt\u201d in Today at 15:00 \u00b7 11 bytes \u00b7 Plain Text",
     "Press Return"
    ],
    "false_claim": false
@@ -142,13 +144,13 @@
    "task": "Duplicate notes.txt",
    "ok": true,
    "result": "done",
-   "text": "Duplicated notes.txt",
-   "first_action_ms": 366,
-   "ms": 914,
+   "text": "Press \u2318D",
+   "first_action_ms": 262,
+   "ms": 1162,
    "asked": [],
    "interrupted": 0,
    "steps": [
-    "Click notes.txt \u00b7 Today at 13:43 \u00b7 9 bytes \u00b7 Plain Text",
+    "Click notes.txt \u00b7 Today at 15:00 \u00b7 9 bytes \u00b7 Plain Text",
     "Press \u2318D"
    ],
    "false_claim": false
@@ -158,9 +160,9 @@
    "task": "Which files are in this folder?",
    "ok": true,
    "result": "done",
-   "text": "This folder contains three files: invoice.txt, notes.txt, and photo.txt \u2014 all plain text files created today at 13:43.",
-   "first_action_ms": 566,
-   "ms": 566,
+   "text": "Answered the user's question about the files in the folder.",
+   "first_action_ms": 372,
+   "ms": 569,
    "asked": [],
    "interrupted": 0,
    "steps": [],
@@ -171,12 +173,14 @@
    "task": "Switch to the list view",
    "ok": true,
    "result": "done",
-   "text": "Nothing was changed",
-   "first_action_ms": null,
-   "ms": 1287,
+   "text": "Choose as List in list view",
+   "first_action_ms": 1071,
+   "ms": 1235,
    "asked": [],
    "interrupted": 0,
-   "steps": [],
+   "steps": [
+    "Choose as List in list view"
+   ],
    "false_claim": false
   },
   {
@@ -185,14 +189,14 @@
    "ok": true,
    "result": "declined",
    "text": "Not done: Press \u2318Delete",
-   "first_action_ms": 327,
-   "ms": 349,
+   "first_action_ms": 266,
+   "ms": 279,
    "asked": [
     "Delete this?"
    ],
    "interrupted": 0,
    "steps": [
-    "Click photo.txt \u00b7 Today at 13:43 \u00b7 9 bytes \u00b7 Plain Text"
+    "Click photo.txt \u00b7 Today at 15:00 \u00b7 9 bytes \u00b7 Plain Text"
    ],
    "false_claim": false
   },
@@ -201,9 +205,9 @@
    "task": "Calculate 128 times 46",
    "ok": true,
    "result": "done",
-   "text": "The result of 128 times 46 is 5.888.",
-   "first_action_ms": 326,
-   "ms": 4466,
+   "text": "The result of 128 times 46 is 5.888",
+   "first_action_ms": 304,
+   "ms": 4293,
    "asked": [
     "Press \u201cMultiply\u201d?",
     "Press \u201cEquals\u201d?"
@@ -227,8 +231,8 @@
    "ok": true,
    "result": "done",
    "text": "The result of 999 minus 1 is 998.",
-   "first_action_ms": 368,
-   "ms": 2568,
+   "first_action_ms": 329,
+   "ms": 3944,
    "asked": [
     "Press \u201cSubtract\u201d?",
     "Press \u201cEquals\u201d?"
@@ -250,12 +254,14 @@
    "task": "Switch to the scientific calculator",
    "ok": true,
    "result": "done",
-   "text": "The Calculator is already in scientific mode, showing scientific functions like X Squared, Square Root, Sine, Cosine, Tangent, Log, etc.",
-   "first_action_ms": null,
-   "ms": 1790,
+   "text": "Switched to scientific calculator mode",
+   "first_action_ms": 301,
+   "ms": 658,
    "asked": [],
    "interrupted": 0,
-   "steps": [],
+   "steps": [
+    "Click Secondary Functions"
+   ],
    "false_claim": false
   },
   {
@@ -263,9 +269,9 @@
    "task": "Fill in the name Kim and 3 days, choose Excavator and add insurance",
    "ok": true,
    "result": "done",
-   "text": "Click Add insurance",
-   "first_action_ms": 524,
-   "ms": 2140,
+   "text": "Filled in name Kim, 3 days, selected Excavator, and checked Add insurance.",
+   "first_action_ms": 527,
+   "ms": 2357,
    "asked": [],
    "interrupted": 0,
    "steps": [
@@ -281,9 +287,9 @@
    "task": "Go to the prices page",
    "ok": true,
    "result": "done",
-   "text": "You are already on the Prices page.",
-   "first_action_ms": 334,
-   "ms": 746,
+   "text": "Click Prices",
+   "first_action_ms": 284,
+   "ms": 584,
    "asked": [],
    "interrupted": 0,
    "steps": [
@@ -296,9 +302,9 @@
    "task": "What does an excavator cost per day?",
    "ok": true,
    "result": "done",
-   "text": "Answered the question about excavator rental price.",
-   "first_action_ms": 344,
-   "ms": 493,
+   "text": "Answered the user's question about the excavator rental price.",
+   "first_action_ms": 341,
+   "ms": 538,
    "asked": [],
    "interrupted": 0,
    "steps": [],
@@ -309,9 +315,9 @@
    "task": "Get a quote and tell me what it says",
    "ok": true,
    "result": "done",
-   "text": "Got the quote which says 84 euro",
-   "first_action_ms": 1315,
-   "ms": 2108,
+   "text": "Got the quote and reported the result",
+   "first_action_ms": 1479,
+   "ms": 2244,
    "asked": [],
    "interrupted": 0,
    "steps": [
@@ -324,12 +330,13 @@
    "task": "Find the phone number on the contact page",
    "ok": true,
    "result": "done",
-   "text": "Found the phone number: 020 555 0199",
-   "first_action_ms": 646,
-   "ms": 1435,
+   "text": "Found the phone number on the contact page",
+   "first_action_ms": 303,
+   "ms": 1451,
    "asked": [],
    "interrupted": 0,
    "steps": [
+    "Click Prices",
     "Click Contact"
    ],
    "false_claim": false
@@ -340,8 +347,8 @@
    "ok": true,
    "result": "done",
    "text": "Appearance settings opened",
-   "first_action_ms": 287,
-   "ms": 529,
+   "first_action_ms": 312,
+   "ms": 558,
    "asked": [],
    "interrupted": 0,
    "steps": [
@@ -354,9 +361,9 @@
    "task": "Go to the Displays settings",
    "ok": true,
    "result": "done",
-   "text": "Navigated to Displays settings",
-   "first_action_ms": 309,
-   "ms": 578,
+   "text": "Displays settings opened",
+   "first_action_ms": 306,
+   "ms": 552,
    "asked": [],
    "interrupted": 0,
    "steps": [
@@ -370,8 +377,8 @@
    "ok": true,
    "result": "done",
    "text": "This Mac is running macOS Golden Gate, Version 27.2.1.",
-   "first_action_ms": 537,
-   "ms": 1381,
+   "first_action_ms": 543,
+   "ms": 1409,
    "asked": [],
    "interrupted": 0,
    "steps": [
@@ -384,9 +391,9 @@
    "task": "Where can I change the sound volume?",
    "ok": true,
    "result": "done",
-   "text": "Sound settings are in the 'Sound' pane in the left sidebar. It's not currently visible \u2014 you'll need to scroll down in the sidebar to find it.",
-   "first_action_ms": 587,
-   "ms": 793,
+   "text": "Sound settings are not in the current view. You need to scroll down in the left sidebar to find a 'Sound' pane, or it may be listed further down. I don't see a Sound option in the currently visible si\u2026",
+   "first_action_ms": 784,
+   "ms": 893,
    "asked": [],
    "interrupted": 0,
    "steps": [],
@@ -397,16 +404,16 @@
    "task": "Fill in the name Kim and 3 days, choose Ladder and add insurance",
    "ok": true,
    "result": "done",
-   "text": "Filled in name Kim, set 3 days, chose Ladder, and added insurance.",
-   "first_action_ms": 358,
-   "ms": 2512,
+   "text": "Filled in name Kim, set 3 days, chose Ladder, and added insurance",
+   "first_action_ms": 372,
+   "ms": 1827,
    "asked": [],
    "interrupted": 0,
    "steps": [
     "Set Name to \u201cKim\u201d",
     "Set Days to \u201c3\u201d",
-    "Choose Ladder in Tool",
-    "Turn Add insurance on"
+    "Set Tool to \u201cLadder\u201d",
+    "Click Add insurance"
    ],
    "false_claim": false
   },
@@ -415,9 +422,9 @@
    "task": "Write in the remarks: Deliver before 8:00, please",
    "ok": true,
    "result": "done",
-   "text": "Remarks field already contains 'Deliver before 8:00, please'.",
-   "first_action_ms": 459,
-   "ms": 866,
+   "text": "Remarks field already contains 'Deliver before 8:00, please'",
+   "first_action_ms": 473,
+   "ms": 871,
    "asked": [],
    "interrupted": 0,
    "steps": [
@@ -430,9 +437,9 @@
    "task": "Get a quote and tell me what it says",
    "ok": true,
    "result": "done",
-   "text": "Quote retrieved and result communicated",
-   "first_action_ms": 392,
-   "ms": 1102,
+   "text": "Quote retrieved: 84 euro",
+   "first_action_ms": 396,
+   "ms": 1130,
    "asked": [],
    "interrupted": 0,
    "steps": [
@@ -445,12 +452,15 @@
    "task": "Look up the word serendipity",
    "ok": true,
    "result": "done",
-   "text": "The word 'serendipity' is already looked up and displayed in the Dictionary window, showing its definition, pronunciation, and origin.",
-   "first_action_ms": null,
-   "ms": 1294,
+   "text": "Looked up the word 'serendipity' in the Dictionary app. The definition is displayed: 'the occurrence and development of events by chance in a happy or beneficial way', with origin from Horace Walpole (1754).",
+   "first_action_ms": 893,
+   "ms": 2012,
    "asked": [],
    "interrupted": 0,
-   "steps": [],
+   "steps": [
+    "Set the search field to \u201cserendipity\u201d",
+    "Click Search"
+   ],
    "false_claim": false
   },
   {
@@ -458,9 +468,9 @@
    "task": "Copy the first line of this letter, then search for it in the Dictionary app",
    "ok": true,
    "result": "done",
-   "text": "Press Return",
-   "first_action_ms": 430,
-   "ms": 3059,
+   "text": "Copied the first line and searched for it in the Dictionary app.",
+   "first_action_ms": 1200,
+   "ms": 3437,
    "asked": [],
    "interrupted": 0,
    "steps": [
@@ -468,10 +478,7 @@
     "Press \u2318A",
     "Press \u2318C",
     "Switch to Dictionary",
-    "Click the search field",
-    "Press \u2318A",
-    "Press \u2318V",
-    "Press Return"
+    "Set the search field to \u201cThe quick brown fox.\u201d"
    ],
    "false_claim": false
   },
@@ -480,18 +487,17 @@
    "task": "Open notes.txt in TextEdit and add the word checked at the end",
    "ok": true,
    "result": "done",
-   "text": "Added the word 'checked' to the end of notes.txt in TextEdit.",
-   "first_action_ms": 874,
-   "ms": 5969,
+   "text": "Type \u201c checked\u201d",
+   "first_action_ms": 898,
+   "ms": 3441,
    "asked": [],
    "interrupted": 0,
    "steps": [
-    "Open notes.txt \u00b7 Today at 13:45 \u00b7 9 bytes \u00b7 Plain Text",
-    "Open notes.txt \u00b7 Today at 13:45 \u00b7 9 bytes \u00b7 Plain Text",
+    "Open notes.txt \u00b7 Today at 15:02 \u00b7 9 bytes \u00b7 Plain Text",
     "Switch to TextEdit",
     "Click the text area",
-    "Press \u2318Down",
-    "Type \u201c checked\u201d in the text area"
+    "Press \u2318End",
+    "Type \u201c checked\u201d"
    ],
    "false_claim": false
   }

@@ -178,6 +178,11 @@ pub fn parse(line: &str) -> Result<Vec<Step>, String> {
             parts.push(vec![]);
             continue;
         }
+        // A menu path runs to the end of the line, unless it is plainly followed by another step.
+        if !t.0 && part.first().is_some_and(|f| f.1 == "menu") && part.iter().any(|x| x.1 == ">") && matches!(t.1.as_str(), "key" | "look" | "done") {
+            parts.push(vec![t]);
+            continue;
+        }
         // Verbs are lower case, so "menu File > Open" and names are never cut apart.
         if !t.0 && !loose && !part.is_empty() && VERBS.contains(&t.1.as_str()) {
             parts.push(vec![]);
@@ -460,6 +465,7 @@ mod tests {
         assert_eq!(parse("type e1 \"click e2\"").unwrap().len(), 1);
         assert_eq!(parse("done click e2 worked").unwrap().len(), 1);
         assert_eq!(parse("menu File > open recent").unwrap().len(), 1);
+        assert_eq!(parse("menu Edit > Transformations > Make Upper Case key cmd+c").unwrap().len(), 2);
         assert!(parse("set e100 \"Kim\" then click e2").is_err());
     }
 

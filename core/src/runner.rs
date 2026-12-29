@@ -398,8 +398,12 @@ impl Run {
                     // Some results take a moment to show.
                     let t = Instant::now();
                     let opening = self.ran.as_ref().is_some_and(|(s, ..)| matches!(s.action, Action::Click { count: 2, .. }));
-                    let patience = Duration::from_millis(if opening { 2500 } else { 700 });
-                    while predicted > 0 && self.view.window == old.window && self.view.text == old.text && t.elapsed() < patience && !self.cancelled() && self.came_forward().is_none() {
+                    let patience = Duration::from_millis(if opening { 2000 } else { 700 });
+                    while predicted > 0
+                        && self.view.window == old.window
+                        // An item that opens elsewhere is selected first, which is not the result yet.
+                        && (self.view.text == old.text || opening && self.view.title == old.title)
+                        && t.elapsed() < patience && !self.cancelled() && self.came_forward().is_none() {
                         std::thread::sleep(Duration::from_millis(100));
                         if self.take_view().is_err() {
                             break;
@@ -614,6 +618,15 @@ impl Run {
         }
     }
 
+    /// Keys that only move or widen the cursor in a text: nothing to see, nothing done yet.
+    fn moves_cursor(&self, a: &Action) -> bool {
+        let Action::Key(k) = a else { return false };
+        matches!(k.rsplit('+').next().unwrap_or(""), "a" | "up" | "down" | "left" | "right" | "home" | "end")
+            && (k.contains('+') || k.len() > 1)
+            && (k == "cmd+a" || !k.ends_with("+a"))
+            && self.view.text.lines().any(|l| l.contains(" focused") && l.split(' ').nth(1).is_some_and(|r| matches!(r, "text-area" | "text-field" | "search-field")))
+    }
+
     fn glance(&self) -> Option<Vec<u8>> {
         let v = self.ctx.hands.one(SESSION, json!({ "do": "glance" })).ok()?;
         base64::Engine::decode(&base64::engine::general_purpose::STANDARD, v["pixels"].as_str()?).ok()
@@ -622,7 +635,10 @@ impl Run {
     /// A window another app opened because of a step, such as the one a file belongs to.
     fn came_forward(&self) -> Option<(String, String)> {
         let before = self.windows_before.as_ref()?;
-        opendive_hands::other_windows(self.h.pid.load(Ordering::SeqCst)).into_iter().find(|w| !before.contains(&w.0)).map(|w| (w.1, w.2))
+        let now = opendive_hands::other_windows(self.h.pid.load(Ordering::SeqCst));
+        // A file that was open already only shows its window again.
+        let item = self.ran.as_ref().filter(|(s, ..)| matches!(s.action, Action::Click { count: 2, .. })).and_then(|_| self.done.last());
+        now.iter().find(|w| !before.contains(&w.0)).or_else(|| now.iter().find(|w| w.2.len() > 2 && item.is_some_and(|i| i.contains(&w.2)))).map(|w| (w.1.clone(), w.2.clone()))
     }
 
     /// Moving around without changing anything: pages, tabs, list items.
@@ -745,6 +761,11 @@ impl Run {
             if self.repeats > 1 {
                 return Did::End(Outcome::Unsure(format!("{}. The app shows no visible change", self.done.join(", "))));
             }
+            let c = step.target.as_deref().and_then(|t| self.view.control(t));
+            if focuses(step, c) {
+                let e = step.target.as_deref().unwrap_or("e5");
+                return Did::Replan(format!("{e} has the cursor already. Add text at its end with type {e} \"text\", at its start with type {e} first \"text\", or replace it with set {e} \"text\""));
+            }
             return Did::Replan("that step already ran and is not repeated. If the request is complete, write done".into());
         }
         if let (Action::Set(new), Some(c)) = (&step.action, step.target.as_deref().and_then(|t| self.view.control(t))) {
@@ -808,7 +829,7 @@ impl Run {
         let real = json!({ "do": "takeover", "seconds": 5, "reason": "this only works in front", "steps": [cmd] });
         let pixels = matches!(step.action, Action::Click { .. }) && target.is_none();
         // What commands and drags did cannot be read back from a control: keep a picture to compare.
-        if self.shot.is_none() && (pixels || matches!(step.action, Action::Drag(_) | Action::Menu(_) | Action::Key(_)) && !invisible(&step.action)) {
+        if self.shot.is_none() && (pixels || matches!(step.action, Action::Drag(_) | Action::Menu(_) | Action::Key(_)) && !invisible(&step.action) && !self.moves_cursor(&step.action)) {
             self.shot = self.glance();
         }
         let opens = match &step.action {
@@ -860,7 +881,7 @@ impl Run {
                 self.no_reaction = v.get("effect").is_some() || v["results"].as_array().and_then(|a| a.last()).is_some_and(|l| l.get("effect").is_some());
                 let asked = ["select", "click", "choose", "pick", "highlight"].iter().any(|w| self.h.text.to_lowercase().contains(w));
                 self.only_selected = !asked && matches!(step.action, Action::Click { count: 1, right: false }) && target.as_ref().is_some_and(|c| matches!(c.role.as_str(), "row" | "cell")) && !self.view.web && v["changes"]["added"].as_array().is_some_and(|a| a.len() <= 4);
-                if matches!(step.action, Action::Click { .. } | Action::Key(_) | Action::Menu(_) | Action::Drag(_)) && !invisible(&step.action) && !focuses(step, target.as_ref()) || target.as_ref().is_some_and(|c| c.role == "search-field") || step.target.is_none() && matches!(step.action, Action::Type(_)) {
+                if matches!(step.action, Action::Click { .. } | Action::Key(_) | Action::Menu(_) | Action::Drag(_)) && !invisible(&step.action) && !focuses(step, target.as_ref()) && !self.moves_cursor(&step.action) || target.as_ref().is_some_and(|c| c.role == "search-field") || step.target.is_none() && matches!(step.action, Action::Type(_)) {
                     self.predicted += 1;
                 }
                 if step.changes() {

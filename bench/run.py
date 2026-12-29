@@ -65,6 +65,16 @@ URL = f"http://127.0.0.1:{srv.server_address[1]}"
 files = W / "Files"
 
 
+def shows(target, title, seconds=6):
+    """Waits until the scene is really there; a run never starts on some other window."""
+    t = time.time()
+    while time.time() - t < seconds:
+        if window(target)["title"] == title:
+            return True
+        time.sleep(.2)
+    return False
+
+
 def close_files():
     for _ in range(4):
         if window("Finder")["title"] != "Files":
@@ -77,14 +87,20 @@ def finder():
     shutil.rmtree(files, ignore_errors=True); files.mkdir()
     for n in ("invoice.txt", "photo.txt", "notes.txt"):
         (files / n).write_text(n)
-    subprocess.run(["open", "-g", str(files)]); time.sleep(1.2)
-    return "Finder"
+    for _ in range(3):
+        subprocess.run(["open", "-g", str(files)]); time.sleep(1.2)
+        if shows("Finder", "Files"):
+            return "Finder"
+    raise RuntimeError("the Finder window did not open")
 
 
 def textedit(text="The quick brown fox.\nSecond line.\n"):
     p = W / "Letter.txt"; p.write_text(text)
-    subprocess.run(["open", "-g", "-a", "TextEdit", str(p)]); time.sleep(1.5)
-    return "TextEdit"
+    for _ in range(3):
+        subprocess.run(["open", "-g", "-a", "TextEdit", str(p)]); time.sleep(1.5)
+        if shows("TextEdit", "Letter.txt"):
+            return "TextEdit"
+    raise RuntimeError("TextEdit did not open the letter")
 
 
 def app(name, wait=1.5):
