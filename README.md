@@ -25,7 +25,7 @@ Press **⌥ Space** in any app, then type or speak.
 | **Does things in your apps**<br>"Fill in the name Kim and 3 days, choose Excavator and add insurance"<br><br>**Answers from the window**<br>"When does the rental end?" | ![The bar answers: The rental runs until Friday.](docs/answer.png) |
 | **Asks before risky steps**<br>It shows exactly what it is about to send, pay, delete, share or install, and waits for you. | ![The bar asks "Send this?" with the recipient and message, and offers Send and Don't send.](docs/confirm.png) |
 | **Tells you when something has happened**<br>"Tell me when the sync is complete". Go on working in the meantime. | ![The bar watches an app: Tell me when the sync is complete.](docs/watching.png) |
-| **Listens**<br>Speak a request, then correct it: "no, Brazil". Your voice is turned into text on your Mac. | ![The bar is listening and has set the country to Brazil.](docs/voice.png) |
+| **Listens**<br>Speak a request, then correct it: "Set the country to Brazil instead". Your voice is turned into text on your Mac. | ![The bar is listening and has set the country to Brazil.](docs/voice.png) |
 | **Remembers**<br>Choose Remember and ask in the same words later, or say "do that again". It runs without planning anew. | ![The bar shows a remembered request that ran again, with an Undo button.](docs/remembered.png) |
 
 It can also **show you where** something is, by pointing at it: "Where can I change the sound volume?"
