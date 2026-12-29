@@ -981,11 +981,26 @@ impl Run {
                 return self.exec(&Step::new(Action::Set(t.clone()), step.target.as_deref()), named);
             }
         }
+        // The same text with small differences, "added" after it: a correction, so it replaces it.
+        if let (Action::Type(t), Some(old)) = (&step.action, step.target.as_deref().and_then(|t| self.view.control(t)).and_then(|c| c.value.as_deref())) {
+            if corrects(t, old) && !wants_more(&self.h.text) {
+                return self.exec(&Step::new(Action::Set(t.clone()), step.target.as_deref()), named);
+            }
+        }
         match &step.action {
             Action::Look { .. } => return Did::Look,
             // The model may believe that a save it was denied has happened.
             Action::Done(s) => return Did::End(Outcome::Done(if s.is_empty() || self.not_saved && wants_saving(s) { self.done.last().map(|s| s.trim_start_matches("Say: ").to_string()).unwrap_or(if self.pointed { "Shown on the screen" } else { "Nothing was changed" }.into()) } else { s.clone() })),
             Action::Fail(s) => return Did::End(Outcome::Failed(if s.is_empty() { "It cannot be done here".into() } else { s.clone() })),
+            // "Get a quote" names a button: it is pressed as the form is, not after an interview.
+            Action::Ask(_) if self.step_no == 0 && !self.reminded => {
+                if let Some(c) = self.view.controls.iter().find(|c| c.role == "button" && c.enabled && c.label.contains(' ') && names(&self.h.text, &c.label)) {
+                    self.reminded = true;
+                    return Did::Replan(format!("the user asked for exactly what {} \"{}\" does and gave no other details. Click it", c.r#ref, c.label));
+                }
+                let Action::Ask(q) = &step.action else { unreachable!() };
+                return Did::End(Outcome::Question(q.clone()));
+            }
             Action::Ask(q) => return Did::End(Outcome::Question(q.clone())),
             Action::Say(s) => {
                 self.ctx.emit(json!({ "event": "answer", "id": self.h.id, "text": s }));
@@ -1429,6 +1444,22 @@ fn plain(v: &View) -> String {
     told.chain(drawn).map(|l| l.trim().to_string()).filter(|l| !l.is_empty() && seen.insert(l.clone())).collect::<Vec<_>>().join("\n")
 }
 
+/// Whether a new text is the old one with some words changed.
+fn corrects(new: &str, old: &str) -> bool {
+    let w = |s: &str| s.split_whitespace().map(|x| x.to_lowercase()).collect::<Vec<_>>();
+    let (a, b) = (w(new), w(old));
+    if a == b || b.len() < 3 || a.len().abs_diff(b.len()) > 1 + b.len() / 4 {
+        return false;
+    }
+    let same = a.iter().filter(|x| b.contains(x)).count();
+    same * 2 > b.len().max(a.len())
+}
+
+fn wants_more(request: &str) -> bool {
+    let r = format!(" {} ", opendive_hands::tree::norm_text(request));
+    [" add ", " append ", " again ", " repeat ", " copy ", " duplicate ", " insert ", " also "].iter().any(|w| r.contains(w))
+}
+
 /// Whether two small pictures of a window differ by more than a blinking cursor.
 fn differ(a: &[u8], b: &[u8]) -> bool {
     a.len() != b.len() || a.chunks(4).zip(b.chunks(4)).filter(|(x, y)| x.iter().zip(*y).any(|(p, q)| p.abs_diff(*q) > 40)).count() > 8
@@ -1555,6 +1586,14 @@ mod tests {
         assert!(!differ(&a, &b));
         b[..100 * 4].fill(0);
         assert!(differ(&a, &b));
+    }
+
+    #[test]
+    fn a_corrected_text_replaces_the_old_one() {
+        assert!(corrects("We receive the goods tomorrow.\n", "We recieve the goods tommorow.\n"));
+        assert!(!corrects("Kind regards, Sam", "The quick brown fox.\nSecond line.\n"));
+        assert!(!corrects("Hello world", "The quick brown fox.\nSecond line.\n") && !corrects("a b", "a b"));
+        assert!(wants_more("Add the line again") && !wants_more("Fix the spelling mistakes"));
     }
 
     #[test]

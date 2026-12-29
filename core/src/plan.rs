@@ -78,10 +78,11 @@ impl Step {
             Action::Select(o) => json!({ "do": "select", "option": o, "strict": true }),
             Action::Key(k) => json!({ "do": "key", "keys": k }),
             Action::Menu(p) => json!({ "do": "menu", "path": p, "strict": true }),
+            // The scroll bar says where it is: the window need not be compared for it.
             Action::Scroll(d) => match d.as_str() {
-                "top" | "bottom" => json!({ "do": "scroll", "to": d }),
-                "into-view" => json!({ "do": "scroll" }),
-                _ => json!({ "do": "scroll", "dir": d }),
+                "top" | "bottom" => json!({ "do": "scroll", "to": d, "observe": "none" }),
+                "into-view" => json!({ "do": "scroll", "observe": "none" }),
+                _ => json!({ "do": "scroll", "dir": d, "observe": "none" }),
             },
             Action::Wait(t) => json!({ "do": "wait", "text": t }),
             Action::Drag(to) => json!({ "do": "takeover", "seconds": 8, "reason": "dragging needs the real mouse", "steps": [{ "do": "drag", "from": self.target, "to": to }] }),

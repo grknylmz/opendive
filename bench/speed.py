@@ -2,12 +2,13 @@
 """How long each path takes, from the request to the first and the last action, in the test app.
 
     python3 bench/speed.py [--n 50] [--model local/qwen4-35b] [--out bench/results/speed.json]
+    python3 bench/speed.py --check      the release rule: no path more than 10% slower than the saved run
 """
 import argparse, statistics, sys
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent / "tests"))
 from drive import *
 
-ap = argparse.ArgumentParser(); ap.add_argument("--n", type=int, default=50); ap.add_argument("--model", default="local/qwen4-35b"); ap.add_argument("--out"); ap.add_argument("--pause", type=float, default=1.0, help="seconds between opening the bar and the request")
+ap = argparse.ArgumentParser(); ap.add_argument("--n", type=int, default=50); ap.add_argument("--model", default="local/qwen4-35b"); ap.add_argument("--out"); ap.add_argument("--check", action="store_true", help="fail when a path is over 10%% slower than bench/results/speed.json"); ap.add_argument("--pause", type=float, default=1.0, help="seconds between opening the bar and the request")
 a = ap.parse_args()
 fx = Fixture(); c = Core(model=a.model); (c.home / "target").write_text("OpenDive Fixture")
 rows = {}
@@ -49,3 +50,11 @@ finally:
     c.close(); fx.close()
 if a.out:
     pathlib.Path(a.out).write_text(json.dumps({"model": a.model, "pause": a.pause, "paths": rows}, indent=1))
+if a.check:
+    old = json.loads((ROOT / "bench/results/speed.json").read_text())["paths"]
+    mid = lambda p: p["median"] if "median" in p else p["finished_ms"]["median"]
+    # Below 5 ms of difference it is only noise.
+    slow = [f"{k}: {mid(old[k])} -> {mid(v)} ms" for k, v in rows.items() if k in old and mid(v) > mid(old[k]) * 1.1 + 5]
+    wrong = [k for k, v in rows.items() if v.get("right", a.n) != a.n]
+    print("slower:", slow or "none", " wrong:", wrong or "none")
+    sys.exit(bool(slow or wrong))

@@ -1,62 +1,63 @@
 {
  "model": "local/qwen4-35b",
+ "pause": 1.0,
  "paths": {
   "reflex": {
    "n": 50,
    "right": 50,
    "first_action_ms": {
-    "median": 97,
-    "p95": 104
+    "median": 91,
+    "p95": 95
    },
    "finished_ms": {
-    "median": 97,
-    "p95": 104
+    "median": 91,
+    "p95": 95
    }
   },
   "direct": {
    "n": 50,
    "right": 50,
    "first_action_ms": {
-    "median": 137,
-    "p95": 147
+    "median": 152,
+    "p95": 155
    },
    "finished_ms": {
-    "median": 137,
-    "p95": 147
+    "median": 152,
+    "p95": 155
    },
    "app_received_ms": {
-    "median": 30,
-    "p95": 35
+    "median": 41,
+    "p95": 44
    }
   },
   "planned, one step": {
    "n": 50,
    "right": 50,
    "first_action_ms": {
-    "median": 505,
-    "p95": 520
+    "median": 528,
+    "p95": 538
    },
    "finished_ms": {
-    "median": 723,
-    "p95": 738
+    "median": 748,
+    "p95": 761
    }
   },
   "planned, three steps": {
    "n": 50,
    "right": 50,
    "first_action_ms": {
-    "median": 650,
-    "p95": 731
+    "median": 337,
+    "p95": 343
    },
    "finished_ms": {
-    "median": 1044,
-    "p95": 1128
+    "median": 711,
+    "p95": 729
    }
   },
   "stop": {
    "n": 50,
-   "median": 24,
-   "p95": 99
+   "median": 35,
+   "p95": 113
   }
  }
 }
