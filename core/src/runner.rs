@@ -114,6 +114,8 @@ pub struct Run {
     /// The window before the first command since the last look.
     shot: Option<Vec<u8>>,
     said: bool,
+    /// Something was pointed out on the screen.
+    pointed: bool,
     /// It was told once that the user wants an answer too.
     reminded: bool,
     /// The steps that ran, as they can be found again, and whether they make a task to keep.
@@ -160,7 +162,7 @@ enum Did {
 
 impl Run {
     pub fn new(ctx: Arc<Ctx>, h: Handle, rx: mpsc::Receiver<In>) -> Run {
-        Run { ctx, h, rx, held: VecDeque::new(), started: Instant::now(), view: View::default(), tainted: false, moved: false, stale: false, changed: false, doubted: false, ran: None, repeats: 0, want_pixels: false, predicted: 0, checked: 0, checked_text: String::new(), fruitless: false, first_dialog: String::new(), asked_about: String::new(), no_reaction: false, only_selected: false, selected_all: false, not_saved: false, shot: None, said: false, reminded: false, kept: vec![], keepable: true, replayed: false, by_plan: false, watched: false, first_app: Default::default(), approved: vec![], approved_last: false, was_front: None, changed_app: false, windows_before: None, seen: Default::default(), step_no: 0, done: vec![], undo: vec![], undoable: true, usage: Usage::default(), cost: None, first_action: None }
+        Run { ctx, h, rx, held: VecDeque::new(), started: Instant::now(), view: View::default(), tainted: false, moved: false, stale: false, changed: false, doubted: false, ran: None, repeats: 0, want_pixels: false, predicted: 0, checked: 0, checked_text: String::new(), fruitless: false, first_dialog: String::new(), asked_about: String::new(), no_reaction: false, only_selected: false, selected_all: false, not_saved: false, shot: None, said: false, pointed: false, reminded: false, kept: vec![], keepable: true, replayed: false, by_plan: false, watched: false, first_app: Default::default(), approved: vec![], approved_last: false, was_front: None, changed_app: false, windows_before: None, seen: Default::default(), step_no: 0, done: vec![], undo: vec![], undoable: true, usage: Usage::default(), cost: None, first_action: None }
     }
 
     fn state(&self, s: &str) {
@@ -198,7 +200,7 @@ impl Run {
         }
         self.ctx.finished(self.h.id);
         // The next request is often about the same window: a local planner reads it now.
-        if matches!(out, Outcome::Done(_)) {
+        if matches!(out, Outcome::Done(_)) && self.ctx.settings.get().model.starts_with("local/") {
             self.ctx.prepare();
         }
         self.ctx.emit(json!({ "event": "result", "can_keep": can_keep && self.by_plan && !self.replayed, "notify": self.watched, "id": self.h.id, "result": kind, "text": text, "steps": self.done.len(), "undo": undo, "ms": ms, "first_action_ms": self.first_action,
@@ -747,6 +749,17 @@ impl Run {
                             let how = if mode == Mode::Show { "the user only wants to be shown; use point, circle, note or say" } else { "the user asked a question; you may open pages, tabs and list items to find the answer, but change nothing. Answer with say" };
                             return Turn::Again { problem: Some(how.into()), progress, closely: false };
                         }
+                        // Asked where or what, and shown nothing: that is no answer.
+                        if let (true, Action::Done(s)) = (mode != Mode::Act && !told && !self.said && !self.moved, &step.action) {
+                            if s.is_empty() || mode == Mode::Show {
+                                if self.reminded {
+                                    return Turn::Finished(Outcome::Failed(if s.is_empty() { format!("Nothing in {} answers this", self.view.app) } else { s.clone() }));
+                                }
+                                self.reminded = true;
+                                let how = if mode == Mode::Show { "the user has not been shown anything yet. Write point with the reference of the control and a few words, such as point e5 \"Click here\", or say when there is none" } else { "the user has no answer yet. Write it with say" };
+                                return Turn::Again { problem: Some(how.into()), progress: true, closely: false };
+                            }
+                        }
                         // Nothing is told about a window that was not read since the last step.
                         let tells = matches!(step.action, Action::Say(_)) || matches!(step.action, Action::Done(_)) && (mode == Mode::Answer || wants_answer(&self.h.text)) && !self.said;
                         if tells && (self.stale && self.changed || self.moved) {
@@ -971,7 +984,7 @@ impl Run {
         match &step.action {
             Action::Look { .. } => return Did::Look,
             // The model may believe that a save it was denied has happened.
-            Action::Done(s) => return Did::End(Outcome::Done(if s.is_empty() || self.not_saved && wants_saving(s) { self.done.last().map(|s| s.trim_start_matches("Say: ").to_string()).unwrap_or("Nothing was changed".into()) } else { s.clone() })),
+            Action::Done(s) => return Did::End(Outcome::Done(if s.is_empty() || self.not_saved && wants_saving(s) { self.done.last().map(|s| s.trim_start_matches("Say: ").to_string()).unwrap_or(if self.pointed { "Shown on the screen" } else { "Nothing was changed" }.into()) } else { s.clone() })),
             Action::Fail(s) => return Did::End(Outcome::Failed(if s.is_empty() { "It cannot be done here".into() } else { s.clone() })),
             Action::Ask(q) => return Did::End(Outcome::Question(q.clone())),
             Action::Say(s) => {
@@ -982,6 +995,7 @@ impl Run {
             }
             Action::Note(s) => {
                 self.ctx.mark("note", None, [0.0; 4], s);
+                self.pointed = true;
                 self.acted();
                 return Did::Ok;
             }
@@ -1003,6 +1017,7 @@ impl Run {
         if let Action::Point(s) | Action::Circle(s) = &step.action {
             let r = step.target.clone().unwrap_or_default();
             let f = self.view.control(&r).map(|c| c.frame).unwrap_or_default();
+            self.pointed = true;
             self.ctx.mark(if matches!(step.action, Action::Point(_)) { "point" } else { "circle" }, Some(r), f, s);
             self.acted();
             return Did::Ok;
