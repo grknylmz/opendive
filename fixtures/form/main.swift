@@ -147,6 +147,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTex
         for c in ["Red", "Green", "Blue"] { colors.addItem(withTitle: c, action: #selector(pickColor(_:)), keyEquivalent: "").target = self }
         colorItem.submenu = colors
         fx.addItem(colorItem)
+        fx.addItem(withTitle: "Start Render", action: #selector(startRender), keyEquivalent: "").target = self
         let dataItem = NSMenuItem(); bar.addItem(dataItem)
         let data = NSMenu(title: "Data"); dataItem.submenu = data
         data.addItem(withTitle: "Export Contacts as CSV", action: #selector(exportCSV), keyEquivalent: "").target = self
@@ -535,6 +536,10 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTex
         log("timestamp")
         save()
     }
+    @objc func startRender() {
+        state["render"] = "running"; canvas?.needsDisplay = true; log("render start"); save()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.state["render"] = "done"; self.canvas?.needsDisplay = true; self.log("render done"); self.save() }
+    }
     @objc func pickColor(_ s: NSMenuItem) { state["color"] = s.title; canvas?.needsDisplay = true; log("color \(s.title)"); save() }
 
     // MARK: delegates
@@ -589,6 +594,8 @@ final class Canvas: NSView {
         let pressed = (owner?.state["canvas_button"] as? Int ?? 0) % 2 == 1
         NSColor(calibratedRed: 0.2, green: 0.45, blue: pressed ? 0.4 : 0.9, alpha: 1).setFill()
         NSBezierPath(roundedRect: button, xRadius: 8, yRadius: 8).fill()
+        let render = owner?.state["render"] as? String ?? ""
+        if !render.isEmpty { ((render == "done" ? "Render finished" : "Rendering frames") as NSString).draw(at: NSPoint(x: 20, y: 62), withAttributes: [.font: NSFont.boldSystemFont(ofSize: 18), .foregroundColor: NSColor.black]) }
         let small: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 18), .foregroundColor: NSColor.white]
         ("PRESS-HERE" as NSString).draw(at: NSPoint(x: button.minX + 30, y: button.minY + 9), withAttributes: small)
     }

@@ -143,7 +143,11 @@ impl Llama {
     /// Where the decision model answers, once loaded.
     pub fn decision(&self) -> Option<(String, String)> {
         // Loading holds the lock: then there is no decision model yet.
-        let s = self.decision.try_lock().ok()?;
+        let mut s = self.decision.try_lock().ok()?;
+        // It may have crashed since.
+        if s.as_mut().is_some_and(|x| !matches!(x.child.try_wait(), Ok(None))) {
+            *s = None;
+        }
         s.as_ref().map(|s| (s.base.clone(), s.key.clone()))
     }
 

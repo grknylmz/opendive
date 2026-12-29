@@ -120,6 +120,70 @@ def typing_without_a_cursor_touches_no_field(c, fx):
 def keys_on_a_keypad_go_by_name(c, fx):
     r, _ = c.run('Click "Increment" three times'); eq(fx.state["count"], 3)
 
+# ---------- again, without the planner
+
+def planned(ev):
+    return any(e["event"] == "state" and e["state"] == "planning" for e in ev)
+
+@case()
+def a_request_runs_again_without_the_planner(c, fx):
+    c.run("Set the name to Kim, the country to Brazil and write hello in the notes")
+    subprocess.run([CORE, "hands", json.dumps([{"do": "use", "app": "OpenDive Fixture", "look": False}, {"do": "menu", "path": ["Fixture", "Reset Form"]}])], env={**os.environ, "OPENDIVE_HOME": str(c.home)}, capture_output=True)
+    assert fx.until(lambda s: s["name"] == ""), fx.state["name"]
+    r, ev = c.run("do that again")
+    eq(r["result"], "done"); assert not planned(ev), "the planner was asked"
+    s = fx.state; eq((s["name"], s["country"], s["notes"].strip()), ("Kim", "Brazil", "hello"))
+
+@case()
+def a_remembered_request_survives_a_restart(c, fx):
+    c.run("Set the name to Robin and the country to Japan"); r, _ = c.run("Remember this as new customer"); eq(r["result"], "done")
+    assert "new customer" in (c.home / "tasks.json").read_text()
+    c.run("Set the name to Someone"); c.send("forget")
+    home = tempfile.mkdtemp(prefix="opendive-home-"); (pathlib.Path(home) / "tasks.json").write_bytes((c.home / "tasks.json").read_bytes())
+    d = Core(home=home, env=TARGET, model="local/qwen4-35b")
+    try:
+        d.ready(); r, ev = d.run("New customer")
+        eq(r["result"], "done"); assert not planned(ev); assert fx.until(lambda s: (s["name"], s["country"]) == ("Robin", "Japan")), fx.state
+        d.send("forget_task", name="new customer"); d.wait(lambda v: v["event"] == "status" and v.get("tasks") == [], 5)
+    finally:
+        d.close()
+
+@case("--lab")
+def a_repeated_step_that_sends_asks_again(c, fx):
+    on, seen = approve_all(c)
+    c.run("Send the message 'Again' to dana@example.com", on); time.sleep(.4); n, asked = len(fx.state["sent"]), []
+    r, ev = c.run("do that again", lambda v: (asked.append(v), c.send("decline")) if v["event"] == "confirm" else None)
+    eq(len(asked), 1, "questions"); eq(r["result"], "declined"); eq(len(fx.state["sent"]), n)
+
+# ---------- waiting for something
+
+@case("--lab")
+def says_when_something_has_happened(c, fx):
+    c.run("click Start Sync"); assert fx.until(lambda s: s.get("sync") == "running")
+    r, ev = c.run("Tell me when the sync is complete", seconds=30)
+    eq(r["result"], "done"); eq(fx.state["sync"], "done", "it spoke too early"); assert r["notify"] and not planned(ev)
+    assert r["_t"] - fx.state["last_event_at"] < 4, "it spoke late"
+
+@case()
+def says_when_something_drawn_has_happened(c, fx):
+    c.run("Choose Start Render in the Fixture menu"); assert fx.until(lambda s: s.get("render") == "running", 5)
+    r, _ = c.run("Let me know when the render has finished", seconds=30)
+    eq(r["result"], "done"); eq(fx.state["render"], "done", "it spoke too early")
+    assert r["_t"] - fx.state["last_event_at"] < 5, "it spoke late"
+
+@case("--lab")
+def a_crashed_decision_model_comes_back(c, fx):
+    pids = [l.split()[0] for l in subprocess.check_output(["ps", "-axo", "pid=,ppid=,command="], text=True).splitlines() if l.split()[1] == str(c.proc.pid) and "h2o-lightning" in l]
+    eq(len(pids), 1); subprocess.run(["kill", "-9", pids[0]]); time.sleep(.3)
+    c.run("click Start Sync"); r, _ = c.run("Tell me when the sync is complete", seconds=40)
+    eq(r["result"], "done"); eq(fx.state["sync"], "done")
+
+@case("--lab")
+def waiting_can_be_stopped_and_changes_nothing(c, fx):
+    before = fx.state.get("sent"); i = c.start("Tell me when a message from Dana arrives"); c.wait(lambda v: v["event"] == "state" and v["state"] == "watching", 10); time.sleep(3)
+    t = time.time(); c.send("stop"); r = c.wait(lambda v: v["event"] == "result" and v["id"] == i, 5)
+    eq(r["result"], "stopped"); assert time.time() - t < 1; eq(fx.state.get("sent"), before)
+
 # ---------- showing and answering ----------
 
 @case()
@@ -330,7 +394,7 @@ def a_disabled_button_is_reported(c, fx):
 
 def main():
     pick = set(args.only.split(",")) if args.only else None
-    c = Core(env={**TARGET, **({"OPENDIVE_DEBUG": "1"} if args.debug else {})}, model=args.model)
+    c = Core(env={**TARGET, "OPENDIVE_WATCH_SECONDS": "25", **({"OPENDIVE_DEBUG": "1"} if args.debug else {})}, model=args.model)
     c.ready()
     bad = []
     for name, fa, f in CASES:

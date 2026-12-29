@@ -82,6 +82,7 @@ struct BarView: View {
         case .loading: return "Loading \(m.modelName)"
         case .paused: return m.steps.isEmpty ? "" : "\(m.steps.filter { $0.status == "done" }.count) done so far"
         case .planning, .acting: return m.online.map { "Using \(m.modelName) from \($0.name)" } ?? ""
+        case .watching: return "Watching \(m.app). You can go on working"
         case .confirming, .handover, .stopping: return ""
         default: return listening && m.heard.isEmpty ? "Listening" : m.whereLine
         }
@@ -93,7 +94,7 @@ struct BarView: View {
         case .paused, .handover:
             Button("Continue") { m.resume() }.buttonStyle(BarButton(main: true))
             Button("Stop") { m.stop() }.buttonStyle(BarButton())
-        case .planning, .acting, .loading:
+        case .planning, .acting, .loading, .watching:
             Button("Stop") { m.stop() }.buttonStyle(BarButton()).help("Or press Escape twice")
         case .stopping: EmptyView()
         default:
@@ -142,6 +143,7 @@ struct BarView: View {
                     if !m.note.isEmpty { Text(m.note).font(.system(size: 12)).foregroundStyle(Color.soft) }
                 }
                 Spacer(minLength: 0)
+                if m.canKeep { Button("Remember") { m.keep() }.buttonStyle(BarButton()).help("Run it again later without planning") }
                 if m.canUndo { Button("Undo") { m.undo() }.buttonStyle(BarButton()) }
             }
             .padding(.leading, 47).padding(.trailing, 9).padding(.bottom, 12)

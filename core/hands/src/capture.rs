@@ -73,7 +73,8 @@ pub fn capture_window(window_id: u32, max_px: usize, wait: Duration) -> Result<I
     }
 }
 
-fn capture_sck(window_id: u32, max_px: usize, wait: Duration) -> Result<Img, String> {
+/// What to capture of a window, and how large.
+pub fn source(window_id: u32, max_px: usize, wait: Duration) -> Result<(Retained<SCContentFilter>, Retained<SCStreamConfiguration>), String> {
     let content = shareable_content(wait)?;
     let windows = unsafe { content.windows() };
     let mut found: Option<Retained<SCWindow>> = None;
@@ -110,6 +111,11 @@ fn capture_sck(window_id: u32, max_px: usize, wait: Duration) -> Result<Img, Str
         config.setIgnoreShadowsSingleWindow(true);
         config.setScalesToFit(true);
     }
+    Ok((filter, config))
+}
+
+fn capture_sck(window_id: u32, max_px: usize, wait: Duration) -> Result<Img, String> {
+    let (filter, config) = source(window_id, max_px, wait)?;
     let (tx, rx) = mpsc::channel::<Result<usize, String>>();
     let block = RcBlock::new(move |image: *mut objc2_core_graphics::CGImage, error: *mut NSError| {
         if !image.is_null() {

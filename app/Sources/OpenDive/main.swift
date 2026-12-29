@@ -52,6 +52,17 @@ final class BarPanel: NSPanel {
         }
         speech.onProblem = { [weak self] t in self?.listening = false; self?.m.result = t; self?.m.phase = .failed }
         m.onSubmit = { [weak self] in self?.giveKeyboardBack() }
+        m.onNotify = { [weak self] in
+            guard let self else { return }
+            // Shown without taking the keyboard away from what the user does now.
+            if !bar.isVisible {
+                let s = NSScreen.main?.visibleFrame ?? .zero
+                top = s.maxY - 12
+                bar.setFrameOrigin(NSPoint(x: s.midX - 230, y: s.maxY - 12 - bar.frame.height))
+            }
+            bar.orderFrontRegardless()
+            NSSound(named: "Glass")?.play()
+        }
         m.onOpenSettings = { [weak self] p in self?.showSettings(p) }
         m.start()
         watchMarks()

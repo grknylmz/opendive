@@ -71,6 +71,8 @@ def shows(target, title, seconds=6):
     while time.time() - t < seconds:
         if window(target)["title"] == title:
             return True
+        # It is open behind another window of the app: bring that one forward within the app.
+        hands(target, {"do": "use", "window": title, "look": False}, {"do": "set", "role": "window", "attribute": "AXMain", "value": True})
         time.sleep(.2)
     return False
 

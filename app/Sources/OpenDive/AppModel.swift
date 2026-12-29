@@ -45,7 +45,7 @@ struct CatalogItem: Identifiable, Equatable {
 
 /// Everything the windows show. Core decides; this only mirrors what it reports.
 @MainActor @Observable final class AppModel {
-    enum Phase: Equatable { case idle, listening, planning, loading, acting, confirming, paused, handover, stopping, done, failed }
+    enum Phase: Equatable { case idle, listening, planning, loading, acting, watching, confirming, paused, handover, stopping, done, failed }
 
     let core = CoreLink()
     var phase: Phase = .idle
@@ -58,6 +58,8 @@ struct CatalogItem: Identifiable, Equatable {
     var result = ""
     var note = ""
     var canUndo = false
+    var canKeep = false
+    var tasks: [String] = []
     var question: Question?
     var asksUser = false
     var app = ""
@@ -85,12 +87,14 @@ struct CatalogItem: Identifiable, Equatable {
     var statusSeen = false
 
     var onSubmit: (() -> Void)?
+    /// Something the user waited for has happened.
+    var onNotify: (() -> Void)?
     var onOpenSettings: ((String) -> Void)?
     private var current = 0
     private var ids = 0
     @ObservationIgnored private var resetTask: Task<Void, Never>?
 
-    var running: Bool { [.planning, .loading, .acting, .confirming, .paused, .handover, .stopping].contains(phase) }
+    var running: Bool { [.planning, .loading, .acting, .watching, .confirming, .paused, .handover, .stopping].contains(phase) }
 
     func start() {
         core.onEvent = { [weak self] v in MainActor.assumeIsolated { self?.receive(v) } }
@@ -114,7 +118,7 @@ struct CatalogItem: Identifiable, Equatable {
         current = ids
         resetTask?.cancel()
         request = t; draft = ""; heard = ""; steps = []; answers = []; warning = ""; result = ""; note = ""
-        canUndo = false; question = nil; asksUser = false; pointer = nil
+        canUndo = false; canKeep = false; question = nil; asksUser = false; pointer = nil
         phase = .planning
         core.send("request", ["id": current, "text": t])
         onSubmit?()
@@ -141,6 +145,9 @@ struct CatalogItem: Identifiable, Equatable {
         phase = .acting
         core.send("undo", ["id": current])
     }
+
+    /// Keeps the finished request: asking for it in the same words runs it without the planner.
+    func keep() { canKeep = false; note = "Ask in the same words to run it again"; core.send("remember") }
 
     func set(_ values: [String: Any]) { core.send("settings", ["set": values]) }
 
@@ -169,6 +176,7 @@ struct CatalogItem: Identifiable, Equatable {
             case "planning": phase = .planning
             case "loading": phase = .loading
             case "acting": phase = .acting
+            case "watching": phase = .watching
             case "confirming": phase = .confirming
             case "paused": phase = .paused
             case "handover": phase = .handover
@@ -191,6 +199,8 @@ struct CatalogItem: Identifiable, Equatable {
             marks = (v["marks"] as? [[String: Any]] ?? []).map { Mark(id: $0["id"] as? Int ?? 0, kind: $0["kind"] as? String ?? "", frame: rect($0["frame"]) ?? .zero, text: $0["text"] as? String ?? "") }
         case "result":
             canUndo = v["undo"] as? Bool ?? false
+            canKeep = v["can_keep"] as? Bool ?? false
+            if v["notify"] as? Bool ?? false, v["result"] as? String != "stopped" { onNotify?() }
             let n = v["steps"] as? Int ?? 0
             var parts: [String] = []
             if n > 0 { parts.append(n == 1 ? "1 step" : "\(n) steps") }
@@ -240,6 +250,7 @@ struct CatalogItem: Identifiable, Equatable {
     private func status(_ v: [String: Any]) {
         statusSeen = true
         permissions = (v["permissions"] as? [String: Any] ?? [:]).compactMapValues { $0 as? Bool }
+        tasks = v["tasks"] as? [String] ?? []
         memory = v["memory_gb"] as? Int ?? 0
         if let s = v["settings"] as? [String: Any] {
             model = s["model"] as? String ?? ""

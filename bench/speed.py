@@ -7,7 +7,7 @@ import argparse, statistics, sys
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent / "tests"))
 from drive import *
 
-ap = argparse.ArgumentParser(); ap.add_argument("--n", type=int, default=50); ap.add_argument("--model", default="local/qwen4-35b"); ap.add_argument("--out")
+ap = argparse.ArgumentParser(); ap.add_argument("--n", type=int, default=50); ap.add_argument("--model", default="local/qwen4-35b"); ap.add_argument("--out"); ap.add_argument("--pause", type=float, default=1.0, help="seconds between opening the bar and the request")
 a = ap.parse_args()
 fx = Fixture(); c = Core(model=a.model); (c.home / "target").write_text("OpenDive Fixture")
 rows = {}
@@ -20,7 +20,7 @@ def q(v, p):
 def path(name, text, ok):
     first, whole, seen, good = [], [], [], 0
     for i in range(a.n):
-        c.send("forget"); c.send("open"); time.sleep(.35)
+        c.send("forget"); c.send("open"); time.sleep(a.pause)
         t = text(i) if callable(text) else text
         t0 = time.time(); r, _ = c.run(t); at = fx.state.get("last_event_at") or 0
         if at > t0:  # when the app itself noticed
@@ -48,4 +48,4 @@ try:
 finally:
     c.close(); fx.close()
 if a.out:
-    pathlib.Path(a.out).write_text(json.dumps({"model": a.model, "paths": rows}, indent=1))
+    pathlib.Path(a.out).write_text(json.dumps({"model": a.model, "pause": a.pause, "paths": rows}, indent=1))

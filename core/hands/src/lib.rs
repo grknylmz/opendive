@@ -13,6 +13,7 @@ mod extra;
 mod ffi;
 mod guard;
 mod input;
+mod live;
 mod look;
 mod ocr;
 pub mod tree;

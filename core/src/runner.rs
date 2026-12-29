@@ -12,10 +12,15 @@ use crate::core::Ctx;
 use crate::formats::{self, Endpoint, Event, Msg, Usage};
 use crate::gate::{self, Verdict};
 use crate::plan::{self, Action, Lines, Step};
+use crate::tasks::{Kept, Task};
 use crate::router::{self, Match, Mode, Reflex, Route, Verb};
 use crate::view::{clip, View};
 
 pub const SESSION: &str = "main";
+/// Measured by `bench/when.py`, which reads these lines. "Not mentioned" and "still running" need
+/// answers of their own, or the model calls them a yes.
+const WATCH_QUESTION: &str = "Which of these is true of the event, going by window_text alone?";
+const WATCH_ANSWERS: &[(&str, &str)] = &[("yes", "the text states that it happened or is now so"), ("progress", "the text shows it is running, waiting or partly done"), ("failed", "the text shows it went wrong"), ("absent", "the text does not mention it")];
 const MAX_TURNS: u32 = 20;
 const MAX_STEPS: u32 = 60;
 
@@ -109,6 +114,15 @@ pub struct Run {
     /// The window before the first command since the last look.
     shot: Option<Vec<u8>>,
     said: bool,
+    /// It was told once that the user wants an answer too.
+    reminded: bool,
+    /// The steps that ran, as they can be found again, and whether they make a task to keep.
+    kept: Vec<Kept>,
+    keepable: bool,
+    replayed: bool,
+    by_plan: bool,
+    watched: bool,
+    first_app: (String, String),
     /// What the user approved in this request, with what it was approved for.
     approved: Vec<(String, Vec<(String, String)>)>,
     approved_last: bool,
@@ -146,7 +160,7 @@ enum Did {
 
 impl Run {
     pub fn new(ctx: Arc<Ctx>, h: Handle, rx: mpsc::Receiver<In>) -> Run {
-        Run { ctx, h, rx, held: VecDeque::new(), started: Instant::now(), view: View::default(), tainted: false, moved: false, stale: false, changed: false, doubted: false, ran: None, repeats: 0, want_pixels: false, predicted: 0, checked: 0, checked_text: String::new(), fruitless: false, first_dialog: String::new(), asked_about: String::new(), no_reaction: false, only_selected: false, selected_all: false, not_saved: false, shot: None, said: false, approved: vec![], approved_last: false, was_front: None, changed_app: false, windows_before: None, seen: Default::default(), step_no: 0, done: vec![], undo: vec![], undoable: true, usage: Usage::default(), cost: None, first_action: None }
+        Run { ctx, h, rx, held: VecDeque::new(), started: Instant::now(), view: View::default(), tainted: false, moved: false, stale: false, changed: false, doubted: false, ran: None, repeats: 0, want_pixels: false, predicted: 0, checked: 0, checked_text: String::new(), fruitless: false, first_dialog: String::new(), asked_about: String::new(), no_reaction: false, only_selected: false, selected_all: false, not_saved: false, shot: None, said: false, reminded: false, kept: vec![], keepable: true, replayed: false, by_plan: false, watched: false, first_app: Default::default(), approved: vec![], approved_last: false, was_front: None, changed_app: false, windows_before: None, seen: Default::default(), step_no: 0, done: vec![], undo: vec![], undoable: true, usage: Usage::default(), cost: None, first_action: None }
     }
 
     fn state(&self, s: &str) {
@@ -175,12 +189,26 @@ impl Run {
             *self.ctx.undo.lock().unwrap() = if undo { std::mem::take(&mut self.undo) } else { vec![] };
         }
         *self.ctx.past.lock().unwrap() = Past { request: self.h.text.clone(), steps: self.done.clone(), result: format!("{kind}: {text}"), at: Some(Instant::now()) };
+        // Kept in memory until the next request: the user may want it again.
+        let can_keep = self.keepable && !self.kept.is_empty() && matches!(out, Outcome::Done(_));
+        if can_keep {
+            *self.ctx.last.lock().unwrap() = Some(Task { name: self.h.text.clone(), request: self.h.text.clone(), app: self.first_app.0.clone(), bundle: self.first_app.1.clone(), steps: std::mem::take(&mut self.kept) });
+        } else if self.changed {
+            *self.ctx.last.lock().unwrap() = None;
+        }
         self.ctx.finished(self.h.id);
-        self.ctx.emit(json!({ "event": "result", "id": self.h.id, "result": kind, "text": text, "steps": self.done.len(), "undo": undo, "ms": ms, "first_action_ms": self.first_action,
+        // The next request is often about the same window: a local planner reads it now.
+        if matches!(out, Outcome::Done(_)) {
+            self.ctx.prepare();
+        }
+        self.ctx.emit(json!({ "event": "result", "can_keep": can_keep && self.by_plan && !self.replayed, "notify": self.watched, "id": self.h.id, "result": kind, "text": text, "steps": self.done.len(), "undo": undo, "ms": ms, "first_action_ms": self.first_action,
             "cost": self.cost, "tokens": { "input": self.usage.input, "cached": self.usage.cached, "output": self.usage.output } }));
     }
 
     fn drive(&mut self) -> Outcome {
+        if let Some(t) = self.ctx.tasks.find(&self.h.text) {
+            return self.replay(t);
+        }
         let apps = self.ctx.apps.clone();
         let route = router::route(&self.h.text, |n| apps.find(n));
         if let Route::Reflex(r) = &route {
@@ -200,6 +228,7 @@ impl Run {
             return Outcome::Stopped;
         }
         self.first_dialog = self.view.dialog.clone();
+        self.first_app = (self.view.app.clone(), self.view.bundle.clone());
         if let Route::Direct { verb, name } = &route {
             if let Some(o) = self.direct(*verb, name) {
                 return o;
@@ -274,6 +303,25 @@ impl Run {
                 Some(Outcome::Done("Cleared".into()))
             }
             Reflex::Undo => Some(self.undo_last()),
+            Reflex::Remember(name) => {
+                let Some(mut t) = self.ctx.last.lock().unwrap().clone() else { return Some(Outcome::Failed("There is no finished request to remember. Answers cannot be remembered, only things that were done".into())) };
+                if !name.is_empty() {
+                    t.name = name;
+                }
+                let name = t.name.clone();
+                self.ctx.tasks.keep(t);
+                self.ctx.send_status();
+                self.keepable = false;
+                Some(Outcome::Done(format!("Remembered. Say “{name}” to run it again")))
+            }
+            Reflex::Again => {
+                let t = self.ctx.last.lock().unwrap().clone();
+                Some(match t {
+                    Some(t) => self.replay(t),
+                    None => Outcome::Failed("There is no finished request to repeat".into()),
+                })
+            }
+            Reflex::Watch(what) => Some(self.watch(&what)),
             Reflex::Open(app) => {
                 self.state("acting");
                 let r = self.ctx.hands.call(SESSION, json!([{ "do": "open", "app": app, "look": false }, { "do": "front" }]));
@@ -301,6 +349,151 @@ impl Run {
                     Did::Replan(_) => None,
                 }
             }
+        }
+    }
+
+    /// Runs a kept task: the same steps and the same checks, without the planner. When the app no
+    /// longer looks as it did, the planner takes over from where it got.
+    fn replay(&mut self, t: Task) -> Outcome {
+        self.replayed = true;
+        self.h.text = t.request.clone();
+        if let Err(e) = self.look_at_front() {
+            if e.contains("Accessibility") {
+                return Outcome::Failed("OpenDive may not control apps yet. Allow it in Setup".into());
+            }
+        }
+        self.check_taint();
+        if self.view.bundle != t.bundle && !t.app.is_empty() {
+            match self.exec(&Step::new(Action::Use(t.app.clone()), None), true) {
+                Did::End(o) => return o,
+                Did::Replan(e) => return Outcome::Failed(e),
+                _ => {}
+            }
+        }
+        self.first_dialog = self.view.dialog.clone();
+        self.first_app = (t.app.clone(), t.bundle.clone());
+        for k in &t.steps {
+            // It may still be opening.
+            let t0 = Instant::now();
+            let step = loop {
+                if self.cancelled() {
+                    return Outcome::Stopped;
+                }
+                if self.moved {
+                    let _ = self.take_view();
+                }
+                if !self.moved {
+                    if k.at.as_ref().is_some_and(|p| p.role == "pixels") {
+                        self.read_pixels();
+                    }
+                    if let Some(s) = k.step(&self.view) {
+                        break Some(s);
+                    }
+                }
+                if t0.elapsed() > Duration::from_secs(3) {
+                    break None;
+                }
+                std::thread::sleep(Duration::from_millis(120));
+                let _ = self.take_view();
+            };
+            let Some(step) = step else { return self.planned(Mode::Act) };
+            match self.exec(&step, false) {
+                Did::Ok => {}
+                Did::End(o) => return o,
+                Did::Look | Did::Replan(_) => {
+                    if self.cancelled() {
+                        return Outcome::Stopped;
+                    }
+                    let _ = self.take_view();
+                    return self.planned(Mode::Act);
+                }
+            }
+        }
+        // The same proof as after a plan.
+        let (old, shot, predicted) = (self.view.clone(), self.shot.take(), self.predicted);
+        if predicted > 0 && !self.moved && self.take_view().is_ok() && self.view.window == old.window && self.view.text == old.text && self.no_reaction && !shot.zip(self.glance()).is_some_and(|(a, b)| differ(&a, &b)) {
+            return Outcome::Unsure(format!("{}. The app shows no visible change", self.done.join(", ")));
+        }
+        if let Some(q) = self.open_question() {
+            return Outcome::Unsure(format!("{} is still asking: {q}", self.view.app));
+        }
+        Outcome::Done(format!("Done: {}", t.name))
+    }
+
+    /// Waits until something the user described is so, and says it then. Only looks: the window is
+    /// judged by the decision model on this Mac, and only when it changed.
+    fn watch(&mut self, what: &str) -> Outcome {
+        self.watched = true;
+        self.undoable = false;
+        if let Err(e) = self.look_at_front() {
+            return Outcome::Failed(e);
+        }
+        if crate::store::installed("decision").is_none() {
+            return Outcome::Failed("This needs the decision model. Download it in Setup".into());
+        }
+        let app = self.view.app.clone();
+        // This very window, also when another one of the app comes first.
+        let _ = self.ctx.hands.one(SESSION, json!({ "do": "use", "window": self.view.window, "look": false }));
+        self.state("watching");
+        let live = self.ctx.hands.one(SESSION, json!({ "do": "live", "on": true })).is_ok();
+        let out = self.watch_until(what, &app, live);
+        let _ = self.ctx.hands.one(SESSION, json!({ "do": "live", "on": false }));
+        out
+    }
+
+    fn watch_until(&mut self, what: &str, app: &str, live: bool) -> Outcome {
+        let window = self.view.window.clone();
+        let limit = Duration::from_secs(std::env::var("OPENDIVE_WATCH_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(2 * 3600));
+        let (mut judged, mut frames, mut read) = (String::new(), 0, None::<Instant>);
+        loop {
+            // The user goes on working, also in this app.
+            self.h.pid.store(0, Ordering::SeqCst);
+            if live {
+                let n = self.ctx.hands.one(SESSION, json!({ "do": "live" })).ok().and_then(|v| v["changes"].as_u64()).unwrap_or(0);
+                // Something moved that the app may not describe. A video changes all the time.
+                if n != frames && read.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
+                    frames = n;
+                    read = Some(Instant::now());
+                    self.read_pixels();
+                }
+            }
+            let text = plain(&self.view);
+            if text != judged {
+                // In a full window one line is easily missed: what is new is judged by itself first.
+                let before: std::collections::HashSet<&str> = judged.lines().collect();
+                let new = text.lines().filter(|l| !before.contains(l)).collect::<Vec<_>>().join("\n");
+                let mut late = false;
+                for part in [(!judged.is_empty() && !new.is_empty()).then_some(new.as_str()), Some(text.as_str())].into_iter().flatten() {
+                    let a = self.ctx.decide(json!({ "window_title": self.view.title, "window_text": clip(part, 6000), "event": what }), WATCH_QUESTION, WATCH_ANSWERS, 3000);
+                    if self.ctx.debug {
+                        self.ctx.emit(json!({ "event": "debug", "id": self.h.id, "line": format!("watch {a:?} in {part:?}") }));
+                    }
+                    match a {
+                        Some((c, p)) if c == "yes" && p >= 0.8 => return Outcome::Done(format!("Now: {what}")),
+                        Some(_) => {}
+                        // Too slow this time: ask again.
+                        None => late = true,
+                    }
+                }
+                if !late {
+                    judged = text;
+                }
+            }
+            if self.started.elapsed() > limit {
+                return Outcome::Unsure(format!("Stopped watching {app}: it did not happen in {} minutes", limit.as_secs().div_ceil(60)));
+            }
+            match self.rx.recv_timeout(Duration::from_millis(500)) {
+                Ok(In::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => return Outcome::Stopped,
+                _ => {}
+            }
+            if self.cancelled() {
+                return Outcome::Stopped;
+            }
+            let pixels = std::mem::take(&mut self.view.pixels);
+            if self.take_view().is_err() || self.view.window != window {
+                return Outcome::Unsure(format!("The window in {app} was closed before it happened"));
+            }
+            self.view.pixels = pixels;
         }
     }
 
@@ -359,6 +552,7 @@ impl Run {
     // ---------- the planned path ----------
 
     fn planned(&mut self, mode: Mode) -> Outcome {
+        self.by_plan = true;
         let ep = match self.ctx.planner(|s| self.state(s)) {
             Ok(e) => e,
             Err(e) => return Outcome::Failed(e),
@@ -368,7 +562,13 @@ impl Run {
         }
         self.check_taint();
         let past = self.ctx.past.lock().unwrap().clone();
-        let mut msgs = vec![Msg::user(first_message(&self.view, &self.h.text, mode, &past))];
+        let mut first = first_message(&self.view, &self.h.text, mode, &past);
+        if !self.done.is_empty() {
+            first.push_str(&format!("\nAlready done, do not repeat: {}\nWrite the steps that are still missing, or done if none are.", clip(&self.done.join("; "), 900)));
+        }
+        // An answer has to be found anew each time.
+        self.keepable &= mode == Mode::Act && !wants_answer(&self.h.text);
+        let mut msgs = vec![Msg::user(first)];
         let mut closely = false;
         let mut stuck = 0;
         for turn in 1..=MAX_TURNS {
@@ -410,6 +610,14 @@ impl Run {
                         && t.elapsed() < patience && !self.cancelled() && self.came_forward().is_none() {
                         std::thread::sleep(Duration::from_millis(100));
                         if self.take_view().is_err() {
+                            break;
+                        }
+                    }
+                    // Pages load in parts: an answer waits until the window stays as it is.
+                    while mode == Mode::Answer && predicted > 0 && t.elapsed() < Duration::from_millis(1500) && !self.cancelled() {
+                        let seen = self.view.text.clone();
+                        std::thread::sleep(Duration::from_millis(150));
+                        if self.take_view().is_err() || self.view.text == seen {
                             break;
                         }
                     }
@@ -538,6 +746,15 @@ impl Run {
                         if mode != Mode::Act && step.changes() && !(mode == Mode::Answer && self.navigates(&step)) {
                             let how = if mode == Mode::Show { "the user only wants to be shown; use point, circle, note or say" } else { "the user asked a question; you may open pages, tabs and list items to find the answer, but change nothing. Answer with say" };
                             return Turn::Again { problem: Some(how.into()), progress, closely: false };
+                        }
+                        // Nothing is told about a window that was not read since the last step.
+                        let tells = matches!(step.action, Action::Say(_)) || matches!(step.action, Action::Done(_)) && (mode == Mode::Answer || wants_answer(&self.h.text)) && !self.said;
+                        if tells && (self.stale && self.changed || self.moved) {
+                            return Turn::Again { problem: Some("steps ran since you last saw the window. Here it is now: answer from what it shows, with say".into()), progress: true, closely: false };
+                        }
+                        if mode == Mode::Act && matches!(step.action, Action::Done(_)) && !self.said && self.step_no > 0 && wants_answer(&self.h.text) && !self.reminded {
+                            self.reminded = true;
+                            return Turn::Again { problem: Some("the user also asked to be told something. Answer with say, using the words in the window, then done".into()), progress: true, closely: false };
                         }
                         // An answer given as the closing remark is still the answer.
                         if let (Mode::Answer, Action::Done(s), false) = (mode, &step.action, self.said) {
@@ -909,6 +1126,10 @@ impl Run {
         match r {
             Ok(v) => {
                 self.remember(step, target.as_ref());
+                match Kept::from(step, &self.view) {
+                    Some(k) => self.kept.push(k),
+                    None => self.keepable = false,
+                }
                 self.stale = true;
                 self.changed |= step.changes();
                 self.selected_all = matches!(&step.action, Action::Key(k) if k == "cmd+a");
@@ -916,7 +1137,8 @@ impl Run {
                 let asked = ["select", "click", "choose", "pick", "highlight"].iter().any(|w| self.h.text.to_lowercase().contains(w));
                 self.only_selected = !asked && matches!(step.action, Action::Click { count: 1, right: false }) && target.as_ref().is_some_and(|c| matches!(c.role.as_str(), "row" | "cell")) && !self.view.web && v["changes"]["added"].as_array().is_some_and(|a| a.len() <= 4);
                 if matches!(step.action, Action::Click { .. } | Action::Key(_) | Action::Menu(_) | Action::Drag(_)) && !invisible(&step.action) && !focuses(step, target.as_ref()) && !self.moves_cursor(&step.action) || target.as_ref().is_some_and(|c| c.role == "search-field") || step.target.is_none() && matches!(step.action, Action::Type(_)) {
-                    self.predicted += 1;
+                    // A click shows its result; a command may do nothing while only the focus moves.
+                    self.predicted += if matches!(step.action, Action::Click { .. }) { 1 } else { 2 };
                 }
                 if step.changes() {
                     self.ran = Some((step.clone(), self.view.text.clone(), false));
@@ -997,6 +1219,7 @@ impl Run {
             match verdict {
                 Verdict::Run | Verdict::Unknown { .. } => return None,
                 Verdict::Secure => {
+                    self.keepable = false;
                     self.ctx.emit(json!({ "event": "handover", "id": self.h.id, "text": format!("Type your password in {}, then choose Continue", self.view.app) }));
                     self.state("handover");
                     loop {
@@ -1157,6 +1380,12 @@ fn wants_saving(request: &str) -> bool {
     ["save", "saving", "store", "⌘s", "cmd+s", "cmd s", "command s", "speicher", "sicher", "opslaan", "sla ", "bewaar", "enregistr", "sauvegard", "guarda", "salva", "kaydet"].iter().any(|w| r.contains(w))
 }
 
+/// Whether a request that does something also wants to be told something.
+fn wants_answer(request: &str) -> bool {
+    let r = format!(" {} ", opendive_hands::tree::norm_text(request));
+    [" tell me ", " let me know ", " read me ", " read it to me "].iter().any(|w| r.contains(w))
+}
+
 /// A click that only puts the cursor in a text.
 fn focuses(step: &Step, c: Option<&crate::view::Control>) -> bool {
     matches!(step.action, Action::Click { count: 1, right: false }) && c.is_some_and(|c| matches!(c.role.as_str(), "text-area" | "text-field" | "search-field"))
@@ -1169,6 +1398,20 @@ fn parts(request: &str) -> usize {
     let r: String = request.split(": ").next().unwrap_or("").chars().filter(|c| { if matches!(c, '"' | '“' | '”') { quoted = !quoted } !quoted }).collect();
     let r = format!(" {} ", r.to_lowercase());
     [" and ", " then ", ", "].iter().map(|w| r.matches(w).count()).sum::<usize>() - r.matches(", and ").count() - r.matches(" and then ").count() + 1
+}
+
+/// What a window says, without its control language: a line per control or text.
+fn plain(v: &View) -> String {
+    let told = v.controls.iter().filter(|c| c.role != "window" && !c.secure).map(|c| {
+        let name = if c.role == "row" && c.label.is_empty() { c.identity.trim_start_matches("row ") } else { &c.label };
+        match c.value.as_deref().filter(|x| !x.is_empty() && *x != name && c.checked.is_none()) {
+            Some(x) => format!("{name} {x}"),
+            None => name.to_string(),
+        }
+    });
+    let drawn = v.pixels.iter().map(|p| p.split('"').nth(1).unwrap_or("").to_string());
+    let mut seen = std::collections::HashSet::new();
+    told.chain(drawn).map(|l| l.trim().to_string()).filter(|l| !l.is_empty() && seen.insert(l.clone())).collect::<Vec<_>>().join("\n")
 }
 
 /// Whether two small pictures of a window differ by more than a blinking cursor.
@@ -1303,6 +1546,12 @@ mod tests {
     fn saving_needs_to_be_asked_for() {
         assert!(wants_saving("Add Draft and save the file") && !wants_saving("Fix the spelling mistakes"));
         assert!(saves(&Action::Key("cmd+s".into())) && !saves(&Action::Key("cmd+c".into())));
+    }
+
+    #[test]
+    fn some_requests_want_an_answer_too() {
+        assert!(wants_answer("Get a quote and tell me what it says"));
+        assert!(!wants_answer("Create a new folder") && !wants_answer("Write: I will let Kim know"));
     }
 
     #[test]

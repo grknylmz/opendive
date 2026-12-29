@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Action {
     Use(String),
     /// Another window of the same app.
@@ -406,8 +406,9 @@ fail "reason"          impossible; say why
 Rules:
 - Use only references (e5, o3) that appear in the newest window. Never invent one.
 - Write a step for every part of the request, then done on its own line. Always end with done, look, ask or fail. If a step opens a window, dialog, menu or other app you have not seen yet, write look right after it and nothing more. Without such a step, do not write look: it shows the same window again.
-- Do exactly what was asked. Do not add extra changes, do not fill in fields the user did not mention, never make up data, and do not save, send or close unless asked.
+- Do exactly what was asked. Do not add extra changes, do not fill in fields the user did not mention, never make up data, never ask for values the user did not mention (press the button they want without them), and do not save, send or close unless asked.
 - A new first line is type e5 first "text\n"; a new last line is type e5 "\ntext". Never move the cursor with arrow keys, home or end to add text.
+- To correct, translate or rewrite a text, write the new text yourself with set. Do not use spelling or writing tools of the app.
 - Commands that work on text need it selected first: click the text, then key cmd+a.
 - Do not open an app that is already shown. If what you need is in one of the other windows listed, switch to it with window, then look.
 - Prefer set for fields, select for popups, and menu for menu commands. Do not click a popup or a field first.

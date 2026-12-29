@@ -74,6 +74,9 @@ pub struct Ctx {
     pub settings: Store,
     pub downloads: Downloads,
     pub apps: Apps,
+    pub tasks: crate::tasks::Tasks,
+    /// The steps of the last finished request, to keep or run again.
+    pub last: Mutex<Option<crate::tasks::Task>>,
     pub past: Mutex<Past>,
     pub undo: Mutex<Vec<Undo>>,
     /// Shows what the planner was asked and wrote (`OPENDIVE_DEBUG`); never on in the app.
@@ -85,6 +88,7 @@ pub struct Ctx {
     marks: Mutex<Vec<Mark>>,
     decided: Mutex<HashMap<String, (String, f64)>>,
     ids: AtomicU64,
+    reviving: AtomicBool,
     /// Keys typed into OpenDive's own bar are not the user using the app.
     bar_focused: AtomicBool,
     watcher: Mutex<Option<Watcher>>,
@@ -108,6 +112,8 @@ impl Ctx {
             settings: Store::load(),
             downloads: Downloads::default(),
             apps: Apps::default(),
+            tasks: crate::tasks::Tasks::load(),
+            last: Mutex::default(),
             past: Mutex::default(),
             undo: Mutex::default(),
             no_decision: std::env::var_os("OPENDIVE_NO_DECISION").is_some(),
@@ -117,6 +123,7 @@ impl Ctx {
             marks: Mutex::default(),
             decided: Mutex::default(),
             ids: AtomicU64::new(1),
+            reviving: AtomicBool::new(false),
             bar_focused: AtomicBool::new(false),
             watcher: Mutex::default(),
             warm: Mutex::default(),
@@ -197,7 +204,7 @@ impl Ctx {
 
     /// The bar opened: read the window, so a local planner has it before the request arrives. An
     /// online provider only gets its connection opened; nothing is sent.
-    fn prepare(self: &Arc<Self>) {
+    pub fn prepare(self: &Arc<Self>) {
         if self.run.lock().unwrap().is_some() {
             return;
         }
@@ -240,11 +247,14 @@ impl Ctx {
     }
 
     /// Asks the decision model one question; the same question is not asked twice.
-    pub fn decide(&self, state: Value, question: &str, options: &[(&str, &str)], within_ms: u64) -> Option<(String, f64)> {
+    pub fn decide(self: &Arc<Self>, state: Value, question: &str, options: &[(&str, &str)], within_ms: u64) -> Option<(String, f64)> {
         if self.no_decision {
             return None;
         }
-        let at = self.llama.decision()?;
+        let Some(at) = self.llama.decision() else {
+            self.revive();
+            return None;
+        };
         let key = format!("{state}|{question}|{options:?}");
         if let Some(a) = self.decided.lock().unwrap().get(&key) {
             return Some(a.clone());
@@ -261,6 +271,22 @@ impl Ctx {
             d.insert(key, a.clone());
         }
         a
+    }
+
+    /// Starts the decision model again when it is gone. Until it is back, unclear steps are asked
+    /// about, as without it.
+    fn revive(self: &Arc<Self>) {
+        if store::installed("decision").is_none() || self.reviving.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let c = self.clone();
+        std::thread::spawn(move || {
+            let r = c.llama.ensure(&c.rt, &c.http, "decision");
+            c.emit(json!({ "event": "model", "which": "decision", "state": if r.is_ok() { "ready" } else { "failed" }, "text": r.err() }));
+            // Not over and over, should it fail each time.
+            std::thread::sleep(Duration::from_secs(2));
+            c.reviving.store(false, Ordering::SeqCst);
+        });
     }
 
     /// Loads the local models in the background.
@@ -411,9 +437,9 @@ impl Ctx {
         }
     }
 
-    fn send_status(&self) {
+    pub fn send_status(&self) {
         let s = self.settings.get();
-        self.emit(json!({ "event": "status", "version": env!("CARGO_PKG_VERSION"), "permissions": opendive_hands::permissions(), "settings": s, "models": store::status(&self.downloads),
+        self.emit(json!({ "event": "status", "version": env!("CARGO_PKG_VERSION"), "permissions": opendive_hands::permissions(), "settings": s, "models": store::status(&self.downloads), "tasks": self.tasks.names(),
             "groups": self.registry.groups(&s), "memory_gb": store::memory_gb(), "engine": { "decision": self.llama.decision().is_some(), "planner": self.llama.endpoint().map(|e| e.model) } }));
     }
 
@@ -457,6 +483,19 @@ impl Ctx {
                 }
                 None => self.clear_marks(),
             },
+            "remember" => {
+                if let Some(mut t) = self.last.lock().unwrap().clone() {
+                    if !str("name").trim().is_empty() {
+                        t.name = str("name").trim().into();
+                    }
+                    self.tasks.keep(t);
+                }
+                self.send_status();
+            }
+            "forget_task" => {
+                self.tasks.forget(&str("name"));
+                self.send_status();
+            }
             "forget" => {
                 *self.past.lock().unwrap() = Past::default();
                 self.undo.lock().unwrap().clear();

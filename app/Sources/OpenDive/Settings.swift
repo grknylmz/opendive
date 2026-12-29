@@ -117,6 +117,7 @@ struct SettingsView: View {
             }
             .padding(.vertical, 12).overlay(alignment: .top) { Divider() }
             .onChange(of: m.instructions) { _, v in m.set(["instructions": v]) }
+            tasks
             VStack(alignment: .leading, spacing: 6) {
                 Text("Apps never sent online")
                 Text("Password managers are on this list from the start.").font(.callout).foregroundStyle(.secondary)
@@ -131,6 +132,22 @@ struct SettingsView: View {
             }
             .padding(.vertical, 12).overlay(alignment: .top) { Divider() }
         }
+    }
+
+    /// Requests the user kept.
+    @ViewBuilder private var tasks: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Remembered requests")
+            Text(m.tasks.isEmpty ? "Choose Remember after a request to keep it here." : "Ask in these words to run one again, without planning.").font(.callout).foregroundStyle(.secondary)
+            ForEach(m.tasks, id: \.self) { t in
+                HStack {
+                    Text(t).font(.callout).lineLimit(2)
+                    Spacer()
+                    Button("Remove") { m.core.send("forget_task", ["name": t]) }.controlSize(.small).accessibilityLabel("Remove \(t)")
+                }
+            }
+        }
+        .padding(.vertical, 12).overlay(alignment: .top) { Divider() }
     }
 
     static func appName(_ bundle: String) -> String {

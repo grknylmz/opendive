@@ -473,6 +473,24 @@ impl Engine {
         Ok(json!({ "width": w, "height": h, "pixels": base64::engine::general_purpose::STANDARD.encode(&px), "ms": t0.elapsed().as_millis() as u64 }))
     }
 
+    /// Watches the current window live (`on`: true or false), and tells how often it changed.
+    pub fn step_live(&mut self, sess: &mut Session, step: &Value) -> StepResult {
+        match step.get("on").and_then(Value::as_bool) {
+            Some(true) => {
+                let id = self.current_window(sess)?.window_id().ok_or("this window cannot be captured")?;
+                if self.live.as_ref().is_none_or(|l| l.window != id) {
+                    self.live = None;
+                    self.live = Some(crate::live::Live::start(id)?);
+                }
+            }
+            Some(false) => self.live = None,
+            None => {}
+        }
+        let Some(l) = &self.live else { return Ok(json!({ "running": false })) };
+        let (changes, area, running) = l.state();
+        Ok(json!({ "running": running, "changes": changes, "area": area }))
+    }
+
     pub fn step_capture(&mut self, sess: &mut Session, step: &Value) -> StepResult {
         let t = self.require_target(sess)?;
         let max_px = step.get("max").and_then(Value::as_u64).unwrap_or(1280).clamp(200, 4096) as usize;

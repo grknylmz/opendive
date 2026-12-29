@@ -146,6 +146,8 @@ pub struct Engine {
     pub menu_names: HashMap<i32, Vec<String>>,
     /// This call brought an app to the front on purpose.
     pub fronted: bool,
+    /// The window watched live, if any.
+    pub live: Option<crate::live::Live>,
     /// A press whose control is still animating (see `press`).
     pub pressing: Option<std::thread::JoinHandle<Result<(), i32>>>,
 }
@@ -190,6 +192,7 @@ impl Engine {
             clip_saved: None,
             menus: HashMap::new(),
             pressing: None,
+            live: None,
             last_in_batch: true,
             pending_guard: None,
             allowed: Vec::new(),
@@ -389,7 +392,7 @@ impl Engine {
 
     fn dispatch(&mut self, sess: &mut Session, op: &str, step: &Value, guard: &crate::guard::Guard) -> StepResult {
         // Reading works while a button is still held down; acting and pictures wait for it.
-        if !matches!(op, "use" | "view" | "read" | "get" | "frame" | "windows" | "apps" | "find" | "snapshot" | "tree") {
+        if !matches!(op, "use" | "view" | "read" | "get" | "frame" | "windows" | "apps" | "find" | "snapshot" | "tree" | "live") {
             self.release();
         }
         match op {
@@ -406,6 +409,7 @@ impl Engine {
             "wait" => self.step_wait(sess, step),
             "capture" | "screenshot" => self.step_capture(sess, step),
             "glance" => self.step_glance(sess, step),
+            "live" => self.step_live(sess, step),
             "ocr" => self.step_ocr(sess, step),
             "menu" => self.step_menu(sess, step),
             "click" | "press" => self.step_click(sess, step),

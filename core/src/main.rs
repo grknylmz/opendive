@@ -14,6 +14,7 @@ mod providers;
 mod router;
 mod runner;
 mod store;
+mod tasks;
 mod trust;
 mod view;
 

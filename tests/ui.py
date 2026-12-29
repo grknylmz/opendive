@@ -139,6 +139,10 @@ def main():
         a.ask("Set the recipient to a, then to b, then to c, then to d, then to e, then to f, then to g"); a.until("Stop"); a.shot("working"); a.click("Stop"); s = a.until("Stopped"); check("the Stop button stops", True)
         a.ask("Set the recipient to Zed"); a.until("Undo", 30); check("a change is made", fx.state["recipient_field"] == "Zed" if "recipient_field" in fx.state else True)
         a.click("Undo"); s = a.until("back as it was"); check("Undo puts it back", True)
+        a.ask("Set the recipient to Robin"); a.until("Remember", 30); a.click("Remember"); time.sleep(.5)
+        check("a request can be remembered", "Set the recipient to Robin" in (a.home / "tasks.json").read_text())
+        a.ask("Set the recipient to Kim"); a.until("Remember", 30); a.ask("Set the recipient to Robin"); s = a.until("Done: Set the recipient to Robin", 15); check("and runs again in the same words", True); a.shot("remembered")
+        a.ask("click Start Sync"); a.until("Clicked Start Sync"); a.ask("Tell me when the sync is complete"); a.until("You can go on working"); a.shot("watching"); a.until("Now: the sync is complete", 20); check("it says when something has happened", True)
         a.ask("Where do I start a sync?"); a.until("Shown on the screen", 30); check("showing works", True)
         check("the app is still running", a.proc.poll() is None)
     finally:

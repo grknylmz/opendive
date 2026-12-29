@@ -31,6 +31,11 @@ pub enum Reflex {
     Stop,
     Clear,
     Undo,
+    /// Keep the last request under a name, or run it once more.
+    Remember(String),
+    Again,
+    /// Say when something has happened.
+    Watch(String),
     Scroll(String),
     Open(String),
     Key(String),
@@ -53,6 +58,8 @@ static OPEN: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(open|launch|start|swi
 static KEY: LazyLock<Regex> = LazyLock::new(|| re(r"^(press|hit) (enter|return|escape|esc|space|tab|(?:(?:cmd|command|ctrl|control|alt|option|shift)[ +-]+)+[a-z0-9])$"));
 static PRESS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(press|click|click on|tap|hit|push) (the )?(.+?)( button| link| tab| checkbox| icon)?$"));
 static ON: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(check|tick|enable|turn on|switch on|uncheck|untick|disable|turn off|switch off) (the )?(.+?)( checkbox| option| switch| setting)?$"));
+static REMEMBER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^remember (?:this|that|it)(?: as (.+))?$"));
+static WATCH: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:tell|notify|alert|ping|remind) me|let me know) (?:when|once|as soon as) (.+)$"));
 static SHOW: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(where|show me (where|how)|how (do|can|would|to)|teach me|point (to|at|out)|circle |highlight )"));
 static ANSWER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(what|which|who|when|why|how (many|much|long|old|big|far)|is |are |does |do i|did |explain|read |summari[sz]e|tell me)"));
 
@@ -69,7 +76,14 @@ pub fn route(text: &str, is_app: impl Fn(&str) -> Option<String>) -> Route {
         "stop" | "cancel" | "never mind" | "nevermind" => return Route::Reflex(Reflex::Stop),
         "clear" | "clear that" | "clear the screen" | "clear the drawing" | "clear the drawings" | "clear the note" | "remove the drawing" | "remove the note" => return Route::Reflex(Reflex::Clear),
         "undo" | "undo that" | "undo it" => return Route::Reflex(Reflex::Undo),
+        "again" | "do that again" | "do it again" | "do this again" | "repeat" | "repeat that" | "once more" | "one more time" => return Route::Reflex(Reflex::Again),
         _ => {}
+    }
+    if let Some(c) = REMEMBER.captures(&t) {
+        return Route::Reflex(Reflex::Remember(c.get(1).map(|m| m.as_str().trim_matches(['"', '“', '”', '\'']).to_string()).unwrap_or_default()));
+    }
+    if let Some(c) = WATCH.captures(&t) {
+        return Route::Reflex(Reflex::Watch(c[1].trim_end_matches('?').trim().to_string()));
     }
     if let Some(c) = SCROLL.captures(&l) {
         return Route::Reflex(Reflex::Scroll(c[4].to_string()));
@@ -160,6 +174,10 @@ mod tests {
         assert_eq!(r("Open Safari"), Route::Reflex(Reflex::Open("Safari".into())));
         assert_eq!(r("switch to the Notes app"), Route::Reflex(Reflex::Open("Notes".into())));
         assert_eq!(r("press command shift s"), Route::Reflex(Reflex::Key("cmd+shift+s".into())));
+        assert_eq!(r("do that again"), Route::Reflex(Reflex::Again));
+        assert_eq!(r("Remember this as weekly report"), Route::Reflex(Reflex::Remember("weekly report".into())));
+        assert_eq!(r("Tell me when the export finishes."), Route::Reflex(Reflex::Watch("the export finishes".into())));
+        assert_eq!(r("Tell me when the shop opens?"), Route::Reflex(Reflex::Watch("the shop opens".into())));
         assert_eq!(r("undo that"), Route::Reflex(Reflex::Undo));
         assert_eq!(r("Stop!"), Route::Reflex(Reflex::Stop));
     }
