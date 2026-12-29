@@ -102,11 +102,11 @@ Measured in a test app with [`bench/speed.py`](bench/speed.py), one second after
 
 ```mermaid
 flowchart LR
-  You((You)) --> Bar[Bar and voice<br>Swift]
-  Bar <--> Core[OpenDive Core<br>Rust]
-  Core <--> Planner[Planning model<br>local or connected]
-  Core <--> Decision[Decision model<br>always local]
-  Core <--> Apps[Your apps]
+  You["You"] --> Bar["Bar and voice (Swift)"]
+  Bar <--> Core["OpenDive Core (Rust)"]
+  Core <--> Planner["Planning model, local or connected"]
+  Core <--> Decision["Decision model, always local"]
+  Core <--> Apps["Your apps"]
 ```
 
 Core reads the window through macOS Accessibility and sends its text to the planning model, which writes short steps such as `click e7`. Each step is checked and run while the next is still being written. Fixed rules decide what needs your approval, and the small decision model helps with unclear cases. Simple commands need no planning at all.
